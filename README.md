@@ -4,6 +4,8 @@ Online shop and portfolio for a Scottish potter, with a custom mug builder, Stri
 
 **Live:** [john-sloan-pottery.vercel.app](https://john-sloan-pottery.vercel.app) · **Built:** June 2026 · Freelance client project
 
+**Case study:** [lewisscrimgeour.com/projects/john-sloan-pottery](https://lewisscrimgeour.com/projects/john-sloan-pottery)
+
 ## Features
 - Shop with categories, filters and a product modal (swipe, thumbnails, lazy loading, blur placeholders)
 - Custom mug builder, with shapes and glazes served from API routes
