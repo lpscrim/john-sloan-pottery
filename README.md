@@ -2,7 +2,7 @@
 
 Online shop and portfolio for a Scottish potter, with a custom mug builder, Stripe checkout and stock kept in step with the artist's Etsy shop.
 
-**Live:** [john-sloan-pottery.vercel.app](https://john-sloan-pottery.vercel.app) · **Built:** June 2026 · Freelance client project
+**Live:** [john-sloan-pottery.vercel.app](https://john-sloan-pottery.vercel.app) · **Built:** April 2026 · Freelance client project
 
 **Case study:** [lewisscrimgeour.com/projects/john-sloan-pottery](https://lewisscrimgeour.com/projects/john-sloan-pottery)
 
@@ -19,7 +19,7 @@ Online shop and portfolio for a Scottish potter, with a custom mug builder, Stri
 - Vitest tests for shipping rules and payment-intent shipping logic
 
 ## Tech stack
-Next.js 16 (App Router), React 19, TypeScript, Tailwind CSS 4, Framer Motion, Supabase (PostgreSQL, Storage, Auth), Stripe (Elements, Connect), Resend, Etsy API, Vitest, Vercel.
+Next.js 16 (App Router), React 19, TypeScript, Tailwind CSS 4, Framer Motion, Supabase (PostgreSQL, Storage, Auth), Stripe (Elements), Resend, Etsy API, Vitest, Vercel.
 
 ## My role
 I designed and built the whole site: storefront, mug builder, checkout and stock reservation, admin area and Etsy sync. Before designing, I asked the artist what mattered most (custom orders and accurate Etsy stock) and built those two features around the answers.
