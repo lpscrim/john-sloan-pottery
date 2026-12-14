@@ -13,8 +13,6 @@ export function Header() {
   const pathname = usePathname();
   const [onHero, setOnHero] = useState(pathname === "/");
 
-  const isShopPage = pathname === "/shop";
-  const isAdminPage = pathname.startsWith("/admin");
   const { count, toggleCart } = useCart();
 
   useEffect(() => {
@@ -44,7 +42,9 @@ export function Header() {
     }
   };
 
-  const isLight = !isShopPage && !isAdminPage && onHero;
+  // Light header only over the homepage hero. Other pages have no hero, so without the
+  // pathname check the header stayed light after navigating from the homepage.
+  const isLight = pathname === "/" && onHero;
 
   return (
     <header className={`fixed text-lg lg:text-xl top-0 left-0 right-0 z-999 px-6 py-2`}>
