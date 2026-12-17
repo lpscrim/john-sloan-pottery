@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getStripe } from '@/app/_lib/stripe';
 import { createServerSupabase } from '@/app/_lib/supabase';
 import { getShippingRates, resolveShippingRate } from '@/app/_lib/shippingSettings';
+import { RESERVATION_MINUTES } from '@/app/_lib/reservations';
+import { combineRepeats, reservedItemsMetadata } from '@/app/_lib/reservedItems';
 import type Stripe from 'stripe';
 import type { CustomMugDetails } from '@/app/_components/Cart/CartContext';
 
@@ -14,6 +16,14 @@ interface CartLineItem {
 export async function POST(req: NextRequest) {
   const supabase = createServerSupabase();
   let activeReservations: { stripe_price_id: string; qty: number }[] = [];
+
+  // Puts reserved stock back when checkout can't continue
+  async function releaseActiveReservations() {
+    if (activeReservations.length === 0) return;
+    const { error } = await supabase.rpc('restore_stock', { items: activeReservations });
+    if (error) console.error('[PAYMENT-INTENT] Failed to restore stock after error:', error.message);
+    activeReservations = [];
+  }
 
   try {
     const body = await req.json();
@@ -39,7 +49,7 @@ export async function POST(req: NextRequest) {
     }
 
     // ── Separate custom-mug items from regular shop items ───────────
-    const regularItems = lineItems.filter((i) => !i.customMug);
+    const regularItems = combineRepeats(lineItems.filter((i) => !i.customMug));
     const customMugItems = lineItems.filter((i) => i.customMug);
 
     const clientAccountId = process.env.STRIPE_CONNECT_CLIENT_ACCOUNT_ID?.trim() || undefined;
@@ -133,6 +143,7 @@ export async function POST(req: NextRequest) {
         .eq('active', true);
 
       if (shapeError || !shapeData) {
+        await releaseActiveReservations();
         return NextResponse.json({ error: 'Failed to load mug types' }, { status: 500 });
       }
 
@@ -141,6 +152,7 @@ export async function POST(req: NextRequest) {
       for (const item of customMugItems) {
         const mugShape = shapeMap.get(item.customMug!.shapeId);
         if (!mugShape) {
+          await releaseActiveReservations();
           return NextResponse.json({ error: 'Invalid mug type' }, { status: 400 });
         }
         const itemPrice = mugShape.price_pence * item.quantity;
@@ -171,25 +183,10 @@ export async function POST(req: NextRequest) {
 
     const cancelToken = crypto.randomUUID();
 
-    // Combine all items into reserved_items metadata so the orders page displays them
-    let allReservedItems = [
-      ...enrichedReservations,
-      ...enrichedCustomItems,
-    ];
-
-    // Stripe metadata values are capped at 500 chars each; the whole set at 50 KB.
-    // If the serialised items exceed 40 KB, strip image URLs to reduce size.
-    // If still too large, return an error rather than silently truncating order data.
-    let reservedItemsJson = JSON.stringify(allReservedItems);
-    if (reservedItemsJson.length > 40_000) {
-      allReservedItems = allReservedItems.map((item) => {
-        const { image, ...rest } = item;
-        void image;
-        return rest;
-      }) as typeof allReservedItems;
-      reservedItemsJson = JSON.stringify(allReservedItems);
-    }
-    if (reservedItemsJson.length > 50_000) {
+    // Stored on the payment so the order email and orders page can list the items
+    const itemsMetadata = reservedItemsMetadata([...enrichedReservations, ...enrichedCustomItems]);
+    if (!itemsMetadata) {
+      await releaseActiveReservations();
       return NextResponse.json({ error: 'Order too large to process — please contact us' }, { status: 400 });
     }
 
@@ -202,9 +199,10 @@ export async function POST(req: NextRequest) {
           ? { application_fee_amount: applicationFeeAmount }
           : {}),
         metadata: {
-          reserved_items: reservedItemsJson,
+          ...itemsMetadata,
           shipping_amount: String(shippingRatePence),
           cancel_token: cancelToken,
+          reservation_expires_at: String(Math.floor(Date.now() / 1000) + RESERVATION_MINUTES * 60),
         },
       },
       clientAccountId ? { stripeAccount: clientAccountId } : undefined,
@@ -219,13 +217,7 @@ export async function POST(req: NextRequest) {
       stripeAccount: clientAccountId ?? null,
     });
   } catch (err: unknown) {
-    if (activeReservations.length > 0) {
-      try {
-        await supabase.rpc('restore_stock', { items: activeReservations });
-      } catch (restoreErr) {
-        console.error('[PAYMENT-INTENT] Failed to restore stock after error:', restoreErr);
-      }
-    }
+    await releaseActiveReservations();
     const message = err instanceof Error ? err.message : 'Failed to create payment';
     return NextResponse.json({ error: message }, { status: 500 });
   }

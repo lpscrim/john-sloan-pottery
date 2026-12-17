@@ -1,4 +1,5 @@
 import { getStripe } from "@/app/_lib/stripe";
+import { readReservedItems, type ReservedItem } from "@/app/_lib/reservedItems";
 import { redirect } from "next/navigation";
 import Link from "next/link";
 import { ClearCart } from "./clearCart";
@@ -29,21 +30,29 @@ export default async function SuccessPage({ searchParams }: SuccessPageProps) {
     );
     charge = pi.latest_charge as Stripe.Charge | null;
   } catch {
-    redirect("/work");
+    redirect("/shop");
   }
 
-  if (pi.status !== "succeeded") redirect("/work");
+  if (pi.status === "canceled") redirect("/purchase/cancelled");
 
-  type ReservedItem = {
-    title: string;
-    qty: number;
-    price: number;
-    image?: string;
-    type?: string;
-  };
+  if (pi.status === "processing") {
+    return (
+      <section className="min-h-[75svh] px-6 py-24 xl:py-32 max-w-2xl mx-auto">
+        <ClearCart />
+        <h1 className="text-3xl md:text-5xl tracking-tight mb-4">PAYMENT PROCESSING</h1>
+        <p className="text-muted-foreground">
+          Your payment is still being processed, so there is no need to pay again.
+        </p>
+      </section>
+    );
+  }
+
+  // Back from a payment page without paying: the items are still reserved, so let them retry
+  if (pi.status !== "succeeded") redirect("/checkout?payment=failed");
+
   let reservedItems: ReservedItem[] = [];
   try {
-    reservedItems = JSON.parse(pi.metadata?.reserved_items ?? "[]");
+    reservedItems = readReservedItems(pi.metadata);
   } catch {
     // show empty items gracefully
   }

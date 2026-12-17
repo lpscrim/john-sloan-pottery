@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getStripe } from '@/app/_lib/stripe';
 import { createServerSupabase } from '@/app/_lib/supabase';
+import { readReservedItems, stockItems, type ReservedItem } from '@/app/_lib/reservedItems';
+import { revalidatePath } from 'next/cache';
 import type Stripe from 'stripe';
 import { Resend } from 'resend';
 
@@ -43,12 +45,16 @@ export async function POST(req: NextRequest) {
 
   if (event.type === 'payment_intent.canceled') {
     const pi = event.data.object as Stripe.PaymentIntent;
-    const raw = pi.metadata?.reserved_items;
-    if (raw) {
+    // releaseReservation sets this flag when it has already put the stock back
+    if (pi.metadata?.stock_restored !== 'true') {
       try {
-        const reserved = JSON.parse(raw) as { stripe_price_id: string; qty: number }[];
-        const supabase = createServerSupabase();
-        await supabase.rpc('restore_stock', { items: reserved });
+        const items = stockItems(readReservedItems(pi.metadata));
+        if (items.length > 0) {
+          const { error } = await createServerSupabase().rpc('restore_stock', { items });
+          if (error) throw new Error(error.message);
+          revalidatePath('/shop');
+          revalidatePath('/');
+        }
       } catch (err) {
         console.error('Failed to restore stock on PI cancellation:', err);
       }
@@ -133,7 +139,7 @@ async function notifyClientFromCharge(charge: Stripe.Charge, stripe: ReturnType<
 
   let itemsHtml = '';
   try {
-    const reserved = JSON.parse(pi?.metadata?.reserved_items ?? '[]') as { title: string; qty: number; price: number; image?: string; type?: string }[];
+    const reserved = readReservedItems(pi?.metadata);
     itemsHtml = reserved
       .map((i) => `<div style="display:inline-block;margin:8px;vertical-align:top;text-align:center;width:160px">
         ${i.image ? `<img src="${i.image}" alt="${i.title}" width="160" height="160" style="object-fit:cover;border-radius:6px;display:block">` : ''}
@@ -203,18 +209,17 @@ async function syncEtsyStockAfterSale(
     }
   }
 
-  const raw = pi?.metadata?.reserved_items;
-  if (!raw) return;
-
-  let reserved: { stripe_price_id: string; qty: number }[];
+  let reserved: ReservedItem[];
   try {
-    reserved = JSON.parse(raw);
+    reserved = readReservedItems(pi?.metadata);
   } catch {
     return;
   }
 
+  const priceIds = stockItems(reserved).map((r) => r.stripe_price_id);
+  if (priceIds.length === 0) return;
+
   const supabase = createServerSupabase();
-  const priceIds = reserved.map((r) => r.stripe_price_id);
 
   const { data: products } = await supabase
     .from('products')

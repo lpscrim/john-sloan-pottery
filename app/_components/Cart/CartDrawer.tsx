@@ -1,10 +1,9 @@
 'use client';
 
-import { useCart } from './CartContext';
+import { CHECKOUT_STORAGE_KEY, useCart } from './CartContext';
 import { ImageWithFallback } from '../UI/Layout/ImageWithFallback';
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { CHECKOUT_STORAGE_KEY } from '@/app/checkout/CheckoutClient';
 
 export function CartDrawer() {
   const { items, count, isOpen, closeCart, removeItem, updateQuantity, clearCart, shippingRate } = useCart();
