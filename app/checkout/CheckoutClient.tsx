@@ -9,16 +9,14 @@ import {
   useStripe,
   useElements,
 } from '@stripe/react-stripe-js';
-import { loadStripe } from '@stripe/stripe-js';
-import { useCart } from '@/app/_components/Cart/CartContext';
+import { loadStripe, type StripeError } from '@stripe/stripe-js';
+import { CHECKOUT_STORAGE_KEY, useCart } from '@/app/_components/Cart/CartContext';
 import { ImageWithFallback } from '@/app/_components/UI/Layout/ImageWithFallback';
 
 // ── Stripe singleton (never changes) ─────────────────────────────
 // Loaded here to avoid re-creating on every render. stripeAccount is set
 // dynamically inside the component based on sessionStorage data.
 const PUBLISHABLE_KEY = process.env.NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY!;
-
-export const CHECKOUT_STORAGE_KEY = 'checkout_pi';
 
 export interface CheckoutPiData {
   clientSecret: string;
@@ -34,6 +32,8 @@ function CheckoutForm({
   allowedCountries,
   paymentIntentId,
   cancelToken,
+  payingRef,
+  paymentFailed,
   onBack,
 }: {
   total: number;
@@ -41,12 +41,20 @@ function CheckoutForm({
   allowedCountries: string[];
   paymentIntentId: string;
   cancelToken: string;
+  /** True while Stripe is taking payment, when leaving the page must not cancel it */
+  payingRef: React.RefObject<boolean>;
+  /** The customer has come back from a payment page without paying */
+  paymentFailed: boolean;
   onBack: () => void;
 }) {
   const stripe = useStripe();
   const elements = useElements();
   const [submitting, setSubmitting] = useState(false);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(
+    paymentFailed
+      ? 'Your payment was not completed and you have not been charged. Please try again or use another payment method.'
+      : null
+  );
   const [email, setEmail] = useState('');
   const [shippingOverride, setShippingOverride] = useState<number | null>(null);
   const lastCountryRef = useRef<string | null>(null);
@@ -55,6 +63,17 @@ function CheckoutForm({
   const displayShipping = shippingOverride ?? shippingRate;
   const subtotal = total - shippingRate;
   const displayTotal = subtotal + displayShipping;
+
+  // Browser Back from a payment page can restore this page mid-payment: unlock it
+  useEffect(() => {
+    function handlePageShow(e: PageTransitionEvent) {
+      if (!e.persisted) return;
+      payingRef.current = false;
+      setSubmitting(false);
+    }
+    window.addEventListener('pageshow', handlePageShow);
+    return () => window.removeEventListener('pageshow', handlePageShow);
+  }, [payingRef]);
 
   async function handleCountryChange(country: string) {
     if (!country || country === lastCountryRef.current) return;
@@ -83,17 +102,32 @@ function CheckoutForm({
     const origin = window.location.origin;
     const billingDetails: Record<string, unknown> = { email: email.trim() || undefined };
 
-    const { error } = await stripe.confirmPayment({
-      elements,
-      confirmParams: {
-        return_url: `${origin}/purchase/success`,
-        payment_method_data: { billing_details: billingDetails },
-      },
-    });
+    payingRef.current = true;
+    let error: StripeError;
+    try {
+      ({ error } = await stripe.confirmPayment({
+        elements,
+        confirmParams: {
+          return_url: `${origin}/purchase/success`,
+          payment_method_data: { billing_details: billingDetails },
+        },
+      }));
+    } catch (err) {
+      console.error('Payment error:', err);
+      payingRef.current = false;
+      setErrorMsg('Something went wrong and the payment could not be completed. Please try again.');
+      setSubmitting(false);
+      return;
+    }
+    payingRef.current = false;
 
     // confirmPayment redirects on success — if we reach here, it failed
     if (error) {
-      setErrorMsg(error.message ?? 'Payment failed. Please try again.');
+      setErrorMsg(
+        error.payment_intent?.status === 'canceled'
+          ? 'Your reservation has expired and you have not been charged. Please go back and check out again.'
+          : error.message ?? 'Payment failed. Please try again.'
+      );
     }
     setSubmitting(false);
   }
@@ -223,10 +257,12 @@ function getCheckoutServerSnapshot(): string | null {
 }
 
 // ── Outer client component ────────────────────────────────────────
-export default function CheckoutClient({ allowedCountries }: { allowedCountries?: string[] }) {
+export default function CheckoutClient({ allowedCountries, paymentFailed = false }: { allowedCountries?: string[]; paymentFailed?: boolean }) {
   const router = useRouter();
   const { items, shippingRate: cartShippingRate } = useCart();
   const cancellingRef = useRef(false);
+  const payingRef = useRef(false);
+  const mountedRef = useRef(false);
 
   // Snapshot of sessionStorage (null on SSR / first hydrate / missing key)
   const raw = useSyncExternalStore(
@@ -275,6 +311,44 @@ export default function CheckoutClient({ allowedCountries }: { allowedCountries?
       router.replace('/shop');
     }
   }, [router]);
+
+  // Release the reserved stock however the customer leaves: browser Back, closing the
+  // tab, or following a link. The sessionStorage entry is removed first, so only one
+  // request is ever sent. Nothing is released while a payment is being taken, as some
+  // methods send the customer to another page and back. /api/cron/release-stock
+  // catches anything missed here.
+  useEffect(() => {
+    function releaseCheckout() {
+      if (payingRef.current) return;
+      const stored = sessionStorage.getItem(CHECKOUT_STORAGE_KEY);
+      if (!stored) return;
+      sessionStorage.removeItem(CHECKOUT_STORAGE_KEY);
+      try {
+        const { paymentIntentId, cancelToken } = JSON.parse(stored) as CheckoutPiData;
+        fetch('/api/payment-intent/cancel', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ paymentIntentId, cancelToken }),
+          keepalive: true,
+        }).catch(() => {});
+      } catch {
+        // Unreadable entry: nothing to release
+      }
+    }
+
+    mountedRef.current = true;
+    window.addEventListener('popstate', releaseCheckout);
+    window.addEventListener('pagehide', releaseCheckout);
+    return () => {
+      window.removeEventListener('popstate', releaseCheckout);
+      window.removeEventListener('pagehide', releaseCheckout);
+      // Wait a moment, as React's development mode unmounts and remounts straight away
+      mountedRef.current = false;
+      setTimeout(() => {
+        if (!mountedRef.current) releaseCheckout();
+      }, 0);
+    };
+  }, []);
 
   async function handleBack() {
     if (cancellingRef.current || !piData) {
@@ -405,6 +479,8 @@ export default function CheckoutClient({ allowedCountries }: { allowedCountries?
               allowedCountries={allowedCountries ?? ['GB']}
               paymentIntentId={piData.paymentIntentId}
               cancelToken={piData.cancelToken}
+              payingRef={payingRef}
+              paymentFailed={paymentFailed}
               onBack={handleBack}
             />
           </Elements>

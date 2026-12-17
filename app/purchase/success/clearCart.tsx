@@ -1,8 +1,7 @@
 "use client";
 
 import { useEffect } from "react";
-import { useCart } from "@/app/_components/Cart/CartContext";
-import { CHECKOUT_STORAGE_KEY } from "@/app/checkout/CheckoutClient";
+import { CHECKOUT_STORAGE_KEY, useCart } from "@/app/_components/Cart/CartContext";
 
 export function ClearCart() {
   const { clearCart } = useCart();

@@ -2,6 +2,7 @@ export const dynamic = 'force-dynamic';
 
 import { requireAdminUser } from '@/app/_lib/adminAuth';
 import { getStripe } from '@/app/_lib/stripe';
+import { readReservedItems, type ReservedItem } from '@/app/_lib/reservedItems';
 import { createServerSupabase } from '@/app/_lib/supabase';
 import Image from 'next/image';
 import type Stripe from 'stripe';
@@ -75,8 +76,6 @@ async function getOrders(): Promise<Order[]> {
     dispatchMap.set(t.stripe_session_id, { dispatched: t.dispatched, dispatched_at: t.dispatched_at });
   }
 
-  type ReservedItem = { stripe_price_id?: string; title: string; qty: number; price: number; image?: string; type?: string };
-
   return succeeded.map((pi) => {
     const charge =
       pi.latest_charge && typeof pi.latest_charge !== 'string'
@@ -90,7 +89,7 @@ async function getOrders(): Promise<Order[]> {
     // Items + shipping come from PI metadata (set at checkout creation time)
     let reservedItems: ReservedItem[] = [];
     try {
-      reservedItems = JSON.parse(pi.metadata?.reserved_items ?? '[]');
+      reservedItems = readReservedItems(pi.metadata);
     } catch { /* empty */ }
 
     const shippingCost = parseInt(pi.metadata?.shipping_amount ?? '0', 10);

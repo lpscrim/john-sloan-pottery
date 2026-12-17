@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getStripe } from '@/app/_lib/stripe';
+import { connectOptions, releaseReservation } from '@/app/_lib/reservations';
 
 export async function POST(req: NextRequest) {
   try {
@@ -12,26 +13,16 @@ export async function POST(req: NextRequest) {
     }
 
     const stripe = getStripe();
-    // PI lives on the connected account — must pass stripeAccount for all operations
-    const clientAccountId = process.env.STRIPE_CONNECT_CLIENT_ACCOUNT_ID?.trim() || undefined;
-    const stripeOpts = clientAccountId ? { stripeAccount: clientAccountId } : undefined;
 
-    const pi = await stripe.paymentIntents.retrieve(paymentIntentId, {}, stripeOpts);
+    const pi = await stripe.paymentIntents.retrieve(paymentIntentId, {}, connectOptions());
 
-    // Verify cancel token to prevent accidental / malicious cancellation
     if (pi.metadata?.cancel_token !== cancelToken) {
       return NextResponse.json({ error: 'Invalid cancel token' }, { status: 403 });
     }
 
-    // Only cancel if still cancellable
-    if (!['requires_payment_method', 'requires_confirmation', 'requires_action'].includes(pi.status)) {
+    if (!(await releaseReservation(pi))) {
       return NextResponse.json({ cancelled: false, reason: 'not_cancellable' });
     }
-
-    await stripe.paymentIntents.cancel(paymentIntentId, {}, stripeOpts);
-
-    // Stock is restored by the payment_intent.canceled webhook — do not restore here
-    // to avoid double-restoring (which would inflate stock counts).
 
     return NextResponse.json({ cancelled: true });
   } catch (err: unknown) {
