@@ -1,4 +1,5 @@
 import type { Metadata, Viewport } from "next";
+import { preload } from "react-dom";
 
 import "./globals.css";
 import { Header } from "./_components/Sections/Header";
@@ -77,6 +78,10 @@ export default function RootLayout({
 }: Readonly<{
   children: React.ReactNode;
 }>) {
+  // Start loading the main Futura weights with the page instead of after the CSS
+  preload("/font/futura-pt/FuturaCyrillicBook.ttf", { as: "font", type: "font/ttf", crossOrigin: "anonymous" });
+  preload("/font/futura-pt/FuturaCyrillicMedium.ttf", { as: "font", type: "font/ttf", crossOrigin: "anonymous" });
+
   return (
     <html lang="en" >
       <body
