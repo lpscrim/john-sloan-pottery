@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { getAdminUser } from '@/app/_lib/adminAuth';
+import { makeWebhookHeaders } from '@/app/_lib/makeWebhook';
 
 export async function POST() {
   const user = await getAdminUser();
@@ -15,7 +16,7 @@ export async function POST() {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 5000);
   try {
-    await fetch(makeImportUrl, { method: 'POST', signal: controller.signal });
+    await fetch(makeImportUrl, { method: 'POST', headers: makeWebhookHeaders(), signal: controller.signal });
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     const status = err instanceof Error && err.name === 'AbortError' ? 504 : 502;

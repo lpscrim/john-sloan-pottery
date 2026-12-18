@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   combineRepeats,
+  etsySoldMetadata,
+  stockItemsToRestore,
   readReservedItems,
   reservedItemsMetadata,
   stockItems,
@@ -69,4 +71,37 @@ it('combines repeated products', () => {
     { priceId: 'a', quantity: 3 },
     { priceId: 'b', quantity: 1 },
   ]);
+});
+
+describe('pieces sold on Etsy while held', () => {
+  const items: ReservedItem[] = [
+    { stripe_price_id: 'price_a', title: 'A', qty: 1, price: 100 },
+    { stripe_price_id: 'price_b', title: 'B', qty: 2, price: 200 },
+    { title: 'Custom mug', qty: 1, price: 300 },
+  ];
+  const metadata = reservedItemsMetadata(items)!;
+
+  it('puts everything back when nothing sold on Etsy', () => {
+    expect(stockItemsToRestore(metadata)).toEqual([
+      { stripe_price_id: 'price_a', qty: 1 },
+      { stripe_price_id: 'price_b', qty: 2 },
+    ]);
+  });
+
+  it('never puts back a piece that sold on Etsy', () => {
+    const marked = { ...metadata, ...etsySoldMetadata(metadata, ['price_a']) };
+    expect(stockItemsToRestore(marked)).toEqual([{ stripe_price_id: 'price_b', qty: 2 }]);
+  });
+
+  it('adds to pieces already recorded, without repeats', () => {
+    const once = { ...metadata, ...etsySoldMetadata(metadata, ['price_a']) };
+    expect(etsySoldMetadata(once, ['price_b', 'price_a'])).toEqual({ etsy_sold: 'price_a,price_b' });
+  });
+
+  it('stays within 500 characters without cutting an ID', () => {
+    const ids = Array.from({ length: 30 }, (_, i) => `price_1QabcdefGHIJKLmnopqrst${i}`);
+    const value = etsySoldMetadata(null, ids).etsy_sold;
+    expect(value.length).toBeLessThanOrEqual(500);
+    expect(value.split(',').every((id) => ids.includes(id))).toBe(true);
+  });
 });

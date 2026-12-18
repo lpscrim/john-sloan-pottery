@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getAdminUser } from '@/app/_lib/adminAuth';
+import { makeWebhookHeaders } from '@/app/_lib/makeWebhook';
 
 /**
  * Triggers a Make.com scenario to fetch all active Etsy listings and push
@@ -12,7 +13,7 @@ async function triggerMakeSync(url: string): Promise<{ status: number; error?: s
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 5000);
   try {
-    await fetch(url, { method: 'POST', signal: controller.signal });
+    await fetch(url, { method: 'POST', headers: makeWebhookHeaders(), signal: controller.signal });
     return { status: 200 };
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);

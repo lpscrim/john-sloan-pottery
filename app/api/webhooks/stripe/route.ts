@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getStripe } from '@/app/_lib/stripe';
 import { createServerSupabase } from '@/app/_lib/supabase';
-import { readReservedItems, stockItems, type ReservedItem } from '@/app/_lib/reservedItems';
+import { readReservedItems, stockItems, stockItemsToRestore, type ReservedItem } from '@/app/_lib/reservedItems';
+import { makeWebhookHeaders } from '@/app/_lib/makeWebhook';
 import { revalidatePath } from 'next/cache';
 import type Stripe from 'stripe';
 import { Resend } from 'resend';
@@ -49,7 +50,8 @@ export async function POST(req: NextRequest) {
     // releaseReservation sets this flag when it has already put the stock back
     if (pi.metadata?.stock_restored !== 'true') {
       try {
-        const items = stockItems(readReservedItems(pi.metadata));
+        // Pieces that sold on Etsy while held stay sold out
+        const items = stockItemsToRestore(pi.metadata);
         if (items.length > 0) {
           const { error } = await createServerSupabase().rpc('restore_stock', { items });
           if (error) throw new Error(error.message);
@@ -239,7 +241,7 @@ async function syncEtsyStockAfterSale(
     try {
       await fetch(makeWebhookUrl, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: makeWebhookHeaders(true),
         body: JSON.stringify({
           listing_id: product.etsy_listing_id,
           quantity: product.stock_level ?? 0,

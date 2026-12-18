@@ -77,3 +77,24 @@ export function combineRepeats<T extends { priceId: string; quantity: number }>(
   }
   return [...combined.values()];
 }
+
+const ETSY_SOLD_KEY = 'etsy_sold';
+
+/** Price IDs in a checkout that sold on Etsy while it was held, so must not be put back on sale. */
+export function etsySoldPriceIds(metadata: Metadata): Set<string> {
+  return new Set((metadata?.[ETSY_SOLD_KEY] ?? '').split(',').filter(Boolean));
+}
+
+/** Metadata recording that these price IDs sold on Etsy, added to any already recorded. */
+export function etsySoldMetadata(metadata: Metadata, priceIds: string[]): Record<string, string> {
+  const ids = [...new Set([...etsySoldPriceIds(metadata), ...priceIds])];
+  // Keep within Stripe's 500 characters by dropping whole IDs, never cutting one
+  while (ids.join(',').length > 500) ids.pop();
+  return { [ETSY_SOLD_KEY]: ids.join(',') };
+}
+
+/** The stock to put back when a checkout is released: everything held, except pieces that sold on Etsy meanwhile. */
+export function stockItemsToRestore(metadata: Metadata): { stripe_price_id: string; qty: number }[] {
+  const sold = etsySoldPriceIds(metadata);
+  return stockItems(readReservedItems(metadata)).filter((item) => !sold.has(item.stripe_price_id));
+}
