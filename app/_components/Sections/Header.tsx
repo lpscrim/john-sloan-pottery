@@ -217,7 +217,7 @@ export function Header() {
 
         {/* Mobile Navigation */}
         {isMenuOpen && (
-          <nav className={`md:hidden flex flex-col gap-4 text-xl pt-4 `}>
+          <nav className={`md:hidden flex flex-col gap-4 text-lg pt-6 `}>
             <button
               onClick={() => setIsMenuOpen(false)}
               className={`nav pop-up opacity-0 text-left transition-colors ${
