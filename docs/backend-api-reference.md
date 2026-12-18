@@ -88,6 +88,7 @@ Everything that touches money, stock, or the database runs **server-side only** 
 | `ETSY_WEBHOOK_SECRET` | `/api/etsy/sync-stock` | Bearer token for Make.com sync calls |
 | `ETSY_MOCK` | Etsy lib | Set `"true"` in dev to use mock Etsy data |
 | `MAKE_ETSY_WEBHOOK_URL` | Webhook handler | Make.com webhook URL for post-sale Etsy stock sync |
+| `MAKE_WEBHOOK_API_KEY` | Make.com calls | Optional. Sent as `x-make-apikey` on every call to a Make.com webhook; set the same key as an API key restriction on each webhook in Make |
 
 ---
 

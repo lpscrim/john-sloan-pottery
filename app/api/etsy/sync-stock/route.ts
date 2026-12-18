@@ -1,19 +1,20 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { revalidatePath } from 'next/cache';
 import { createServerSupabase } from '@/app/_lib/supabase';
+import { cancelHoldsOnEtsySoldItems } from '@/app/_lib/reservations';
+import { planEtsyStockSync, type EtsyListingQuantity, type LinkedProduct } from '@/app/_lib/etsyStockSync';
 
 /**
- * Called by Make.com on a schedule (every 4 hours) with current Etsy listing quantities.
- * Reduces Supabase stock where Etsy quantity is lower (Etsy sale detected).
- * Never increases Supabase stock — website is source of truth for additions.
+ * Called by Make.com on a schedule (every 4 hours) with Etsy's active listings.
+ * Reduces website stock where Etsy has fewer, and marks pieces sold out once they
+ * drop off Etsy's active list (see planEtsyStockSync for the safety rules).
+ * Never increases website stock, and never changes anything on Etsy.
  *
  * Expected body: the raw Etsy GET /listings response — { count: number; results: Array<{ listing_id: number | string; quantity: number }> }
  * Authorization: Bearer <ETSY_WEBHOOK_SECRET>
  */
 
-interface ListingQuantity {
-  listing_id: number | string;
-  quantity: number;
-}
+const ACTIVE_IDS_KEY = 'etsy_active_listing_ids';
 
 export async function POST(req: NextRequest) {
   const secret = process.env.ETSY_WEBHOOK_SECRET;
@@ -34,16 +35,19 @@ export async function POST(req: NextRequest) {
 
   const parsed = body as Record<string, unknown>;
   // Accept either { results: [...] } (raw Etsy response) or { listings: [...] }
-  const listings = (parsed?.results ?? parsed?.listings) as ListingQuantity[] | undefined;
+  const listings = (parsed?.results ?? parsed?.listings) as EtsyListingQuantity[] | undefined;
   if (!Array.isArray(listings) || listings.length === 0) {
     return NextResponse.json({ error: 'Missing or empty listings array' }, { status: 400 });
   }
 
   const supabase = createServerSupabase();
-  const { data: products, error } = await supabase
-    .from('products')
-    .select('id, stock_level, etsy_listing_id')
-    .not('etsy_listing_id', 'is', null);
+  const [{ data: products, error }, { data: stored }] = await Promise.all([
+    supabase
+      .from('products')
+      .select('id, stock_level, etsy_listing_id, stripe_price_id')
+      .not('etsy_listing_id', 'is', null),
+    supabase.from('settings').select('value').eq('key', ACTIVE_IDS_KEY).maybeSingle(),
+  ]);
 
   if (error) {
     return NextResponse.json({ error: error.message }, { status: 500 });
@@ -53,28 +57,66 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ synced: 0, message: 'No Etsy-linked products found' });
   }
 
-  const etsyMap = new Map<string, number>(
-    listings.map((l) => [String(l.listing_id), l.quantity]),
-  );
+  let previousActiveIds: string[] | null = null;
+  try {
+    const value = stored?.value ? JSON.parse(stored.value) : null;
+    if (Array.isArray(value)) previousActiveIds = value.map(String);
+  } catch {
+    previousActiveIds = null;
+  }
 
-  let synced = 0;
-  const results: { listing_id: string; from: number; to: number }[] = [];
+  const plan = planEtsyStockSync({
+    listings,
+    count: parsed.count,
+    products: products as LinkedProduct[],
+    previousActiveIds,
+  });
 
-  for (const product of products) {
-    const listingId = String(product.etsy_listing_id);
-    const etsyQty = etsyMap.get(listingId);
-    if (etsyQty === undefined) continue;
+  for (const r of plan.reductions) {
+    const { error: updateError } = await supabase.from('products').update({ stock_level: r.to }).eq('id', r.id);
+    if (updateError) console.error(`[ETSY SYNC] Failed to lower stock for listing ${r.listing_id}:`, updateError.message);
+  }
 
-    const appQty: number = product.stock_level ?? 0;
-    if (etsyQty < appQty) {
-      await supabase
-        .from('products')
-        .update({ stock_level: etsyQty })
-        .eq('id', product.id);
-      results.push({ listing_id: listingId, from: appQty, to: etsyQty });
-      synced++;
+  for (const s of plan.soldOut) {
+    if (s.from <= 0) continue;
+    const { error: updateError } = await supabase.from('products').update({ stock_level: 0 }).eq('id', s.id);
+    if (updateError) console.error(`[ETSY SYNC] Failed to mark listing ${s.listing_id} sold out:`, updateError.message);
+  }
+
+  let holds = { cancelled: 0, failed: 0 };
+  if (plan.soldOut.length > 0) {
+    try {
+      holds = await cancelHoldsOnEtsySoldItems(
+        plan.soldOut.map((s) => s.stripe_price_id).filter((id): id is string => Boolean(id)),
+      );
+    } catch (err) {
+      console.error('[ETSY SYNC] Could not check website checkouts for sold pieces:', err);
     }
   }
 
-  return NextResponse.json({ synced, results });
+  if (plan.activeIdsToStore) {
+    const { error: storeError } = await supabase
+      .from('settings')
+      .upsert({ key: ACTIVE_IDS_KEY, value: JSON.stringify(plan.activeIdsToStore) }, { onConflict: 'key' });
+    if (storeError) console.error('[ETSY SYNC] Failed to remember active listings:', storeError.message);
+  }
+
+  if (plan.tooManyGone) {
+    console.error('[ETSY SYNC] Too many pieces missing from Etsy at once; none marked sold out. Check the Make.com scenario.');
+  }
+
+  const changed = plan.reductions.length + plan.soldOut.filter((s) => s.from > 0).length;
+  if (changed > 0) {
+    revalidatePath('/shop');
+    revalidatePath('/');
+  }
+
+  return NextResponse.json({
+    synced: changed,
+    complete: plan.complete,
+    results: plan.reductions,
+    soldOut: plan.soldOut.map((s) => ({ listing_id: s.listing_id, from: s.from })),
+    checkoutsCancelled: holds.cancelled,
+    ...(plan.tooManyGone ? { warning: 'Too many pieces missing from Etsy at once; none marked sold out' } : {}),
+  });
 }

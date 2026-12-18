@@ -2,7 +2,7 @@ import type Stripe from 'stripe';
 import { revalidatePath } from 'next/cache';
 import { getStripe } from './stripe';
 import { createServerSupabase } from './supabase';
-import { readReservedItems, stockItems } from './reservedItems';
+import { etsySoldMetadata, readReservedItems, stockItems, stockItemsToRestore } from './reservedItems';
 
 /** How long an unpaid checkout may hold stock. */
 export const RESERVATION_MINUTES = 30;
@@ -33,8 +33,9 @@ export async function releaseReservation(pi: Stripe.PaymentIntent): Promise<bool
   // Flag first, so the payment_intent.canceled webhook skips its own restore.
   await stripe.paymentIntents.update(pi.id, { metadata: { stock_restored: 'true' } }, opts);
 
+  let cancelled: Stripe.PaymentIntent;
   try {
-    await stripe.paymentIntents.cancel(pi.id, {}, opts);
+    cancelled = await stripe.paymentIntents.cancel(pi.id, {}, opts);
   } catch (err) {
     const latest = await stripe.paymentIntents.retrieve(pi.id, {}, opts);
     if (!CANCELLABLE.includes(latest.status)) return false;
@@ -43,7 +44,9 @@ export async function releaseReservation(pi: Stripe.PaymentIntent): Promise<bool
     throw err;
   }
 
-  const reserved = stockItems(readReservedItems(pi.metadata));
+  // Read the items from Stripe's reply, which has the latest metadata, so a piece
+  // marked as sold on Etsy a moment ago is not put back on sale
+  const reserved = stockItemsToRestore(cancelled.metadata);
   if (reserved.length > 0) {
     const { error } = await createServerSupabase().rpc('restore_stock', { items: reserved });
     if (error) throw new Error(`Failed to restore stock for ${pi.id}: ${error.message}`);
@@ -80,4 +83,50 @@ export async function releaseExpiredReservations(now = Date.now()) {
     }
   }
   return { released, failed };
+}
+
+/**
+ * Called when pieces sell on Etsy. Any unpaid website checkout holding one of them
+ * is cancelled, as the piece is gone, and its other items are put back on sale.
+ * The Etsy-sold pieces are recorded on the checkout first, so they are never put back.
+ * Paid orders are left alone.
+ */
+export async function cancelHoldsOnEtsySoldItems(priceIds: string[], now = Date.now()) {
+  const sold = new Set(priceIds.filter(Boolean));
+  let cancelled = 0;
+  let failed = 0;
+  if (sold.size === 0) return { cancelled, failed };
+
+  const stripe = getStripe();
+  const opts = connectOptions();
+  const recent = stripe.paymentIntents.list(
+    { limit: 100, created: { gte: Math.floor(now / 1000) - 3 * 24 * 60 * 60 } },
+    opts,
+  );
+  for await (const pi of recent) {
+    if (!CANCELLABLE.includes(pi.status)) continue;
+    let held: string[];
+    try {
+      held = stockItems(readReservedItems(pi.metadata))
+        .map((item) => item.stripe_price_id)
+        .filter((id) => sold.has(id));
+    } catch {
+      continue;
+    }
+    if (held.length === 0) continue;
+
+    try {
+      const marked = await stripe.paymentIntents.update(
+        pi.id,
+        { metadata: etsySoldMetadata(pi.metadata, held) },
+        opts,
+      );
+      if (await releaseReservation(marked)) cancelled++;
+      console.log(`[RESERVATIONS] Cancelled checkout ${pi.id}: ${held.join(', ')} sold on Etsy`);
+    } catch (err) {
+      failed++;
+      console.error(`[RESERVATIONS] Failed to cancel checkout ${pi.id} after an Etsy sale:`, err);
+    }
+  }
+  return { cancelled, failed };
 }
