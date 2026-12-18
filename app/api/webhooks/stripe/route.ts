@@ -5,6 +5,7 @@ import { readReservedItems, stockItems, type ReservedItem } from '@/app/_lib/res
 import { revalidatePath } from 'next/cache';
 import type Stripe from 'stripe';
 import { Resend } from 'resend';
+import { escapeHtml } from '@/app/_lib/escapeHtml';
 
 export async function POST(req: NextRequest) {
   const stripe = getStripe();
@@ -142,9 +143,9 @@ async function notifyClientFromCharge(charge: Stripe.Charge, stripe: ReturnType<
     const reserved = readReservedItems(pi?.metadata);
     itemsHtml = reserved
       .map((i) => `<div style="display:inline-block;margin:8px;vertical-align:top;text-align:center;width:160px">
-        ${i.image ? `<img src="${i.image}" alt="${i.title}" width="160" height="160" style="object-fit:cover;border-radius:6px;display:block">` : ''}
-        <p style="margin:6px 0 2px;font-weight:600">${i.title}</p>
-        ${i.type ? `<p style="margin:0 0 2px;color:#888;font-size:12px;text-transform:capitalize">${i.type}</p>` : ''}
+        ${i.image ? `<img src="${escapeHtml(i.image)}" alt="${escapeHtml(i.title)}" width="160" height="160" style="object-fit:cover;border-radius:6px;display:block">` : ''}
+        <p style="margin:6px 0 2px;font-weight:600">${escapeHtml(i.title)}</p>
+        ${i.type ? `<p style="margin:0 0 2px;color:#888;font-size:12px;text-transform:capitalize">${escapeHtml(i.type)}</p>` : ''}
         <p style="margin:0;color:#555">x${i.qty} &mdash; ${fmt(i.price)}</p>
       </div>`)
       .join('');
@@ -153,11 +154,11 @@ async function notifyClientFromCharge(charge: Stripe.Charge, stripe: ReturnType<
   }
 
   const html = `
-    <h2>New Order — ${billingName ?? 'New Customer'}</h2>
-    <p><strong>Customer:</strong> ${billingName ?? 'Unknown'}<br>
-    <strong>Email:</strong> ${billingEmail ?? 'Unknown'}<br>
-    <strong>Phone:</strong> ${phone}</p>
-    <p><strong>Shipping address:</strong><br>${addressLines}</p>
+    <h2>New Order — ${escapeHtml(billingName ?? 'New Customer')}</h2>
+    <p><strong>Customer:</strong> ${escapeHtml(billingName ?? 'Unknown')}<br>
+    <strong>Email:</strong> ${escapeHtml(billingEmail ?? 'Unknown')}<br>
+    <strong>Phone:</strong> ${escapeHtml(phone)}</p>
+    <p><strong>Shipping address:</strong><br>${escapeHtml(addressLines)}</p>
     <h3>Items</h3>
     <div>${itemsHtml}</div>
     <table style="width:100%;max-width:360px;border-collapse:collapse;margin-top:12px;font-size:14px">

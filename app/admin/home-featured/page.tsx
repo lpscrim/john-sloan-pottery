@@ -1,8 +1,12 @@
+import { getAdminUser } from '@/app/_lib/adminAuth';
 import { getProjects } from '@/app/_data/projects';
 import { getHomeFeaturedCollectionsContent } from '@/app/_lib/homeFeaturedCollections';
 import HomeFeaturedClient from './HomeFeaturedClient';
 
 export default async function HomeFeaturedPage() {
+  // Load nothing until the server has confirmed an admin is logged in
+  if (!(await getAdminUser())) return null;
+
   const [content, projects] = await Promise.all([
     getHomeFeaturedCollectionsContent(),
     getProjects(),

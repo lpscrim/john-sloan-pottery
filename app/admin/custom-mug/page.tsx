@@ -1,3 +1,4 @@
+import { getAdminUser } from '@/app/_lib/adminAuth';
 import { createServerSupabase } from '@/app/_lib/supabase';
 import CustomMugAdminClient from './CustomMugAdminClient';
 
@@ -20,6 +21,9 @@ async function getData() {
 }
 
 export default async function CustomMugAdminPage() {
+  // Load nothing until the server has confirmed an admin is logged in
+  if (!(await getAdminUser())) return null;
+
   const { glazes, shapes, examples } = await getData();
   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL!;
 
