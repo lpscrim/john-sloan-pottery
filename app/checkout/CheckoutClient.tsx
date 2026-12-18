@@ -34,6 +34,7 @@ function CheckoutForm({
   cancelToken,
   payingRef,
   paymentFailed,
+  onShippingChange,
   onBack,
 }: {
   total: number;
@@ -45,6 +46,7 @@ function CheckoutForm({
   payingRef: React.RefObject<boolean>;
   /** The customer has come back from a payment page without paying */
   paymentFailed: boolean;
+  onShippingChange: (totals: { shippingRate: number; total: number }) => void;
   onBack: () => void;
 }) {
   const stripe = useStripe();
@@ -56,13 +58,13 @@ function CheckoutForm({
       : null
   );
   const [email, setEmail] = useState('');
-  const [shippingOverride, setShippingOverride] = useState<number | null>(null);
-  const lastCountryRef = useRef<string | null>(null);
+  const [shippingStatus, setShippingStatus] = useState<'ready' | 'updating' | 'error'>('ready');
+  const wantedCountryRef = useRef<string | null>(null);
+  const confirmedCountryRef = useRef<string | null>(null);
+  const syncingRef = useRef(false);
   const shippingValueRef = useRef<{ name: string; phone?: string; address: { line1: string; line2?: string; city: string; state: string; postal_code: string; country: string } } | null>(null);
 
-  const displayShipping = shippingOverride ?? shippingRate;
   const subtotal = total - shippingRate;
-  const displayTotal = subtotal + displayShipping;
 
   // Browser Back from a payment page can restore this page mid-payment: unlock it
   useEffect(() => {
@@ -75,29 +77,68 @@ function CheckoutForm({
     return () => window.removeEventListener('pageshow', handlePageShow);
   }, [payingRef]);
 
-  async function handleCountryChange(country: string) {
-    if (!country || country === lastCountryRef.current) return;
-    lastCountryRef.current = country;
+  // Updates the payment to the shipping rate for the chosen country. Runs one request
+  // at a time and keeps going until the latest choice is confirmed, so quick changes
+  // can't finish out of order. Returns the confirmed total, or null if it failed.
+  async function syncShipping(): Promise<number | null> {
+    if (!elements || syncingRef.current) return null;
+    syncingRef.current = true;
+    setShippingStatus('updating');
+    let confirmedTotal: number | null = null;
     try {
-      const res = await fetch('/api/payment-intent/update-shipping', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ paymentIntentId, cancelToken, country }),
-      });
-      if (res.ok) {
-        const data = await res.json();
-        setShippingOverride(data.shippingRate);
+      while (wantedCountryRef.current !== confirmedCountryRef.current) {
+        const country = wantedCountryRef.current;
+        // Until this succeeds we can't be sure which rate the payment is set to
+        confirmedCountryRef.current = null;
+        const res = await fetch('/api/payment-intent/update-shipping', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ paymentIntentId, cancelToken, country }),
+        });
+        if (!res.ok) throw new Error(`Shipping update failed (${res.status})`);
+        const data = (await res.json()) as { shippingRate: number; total: number };
+        // Tell Stripe's payment form about the new amount
+        const { error } = await elements.fetchUpdates();
+        if (error) throw new Error(error.message);
+        confirmedCountryRef.current = country;
+        confirmedTotal = data.total;
+        onShippingChange({ shippingRate: data.shippingRate, total: data.total });
       }
-    } catch {
-      // non-critical — payment will still go through at UK rate
+      setShippingStatus('ready');
+      return confirmedTotal;
+    } catch (err) {
+      console.error('Shipping update error:', err);
+      setShippingStatus('error');
+      return null;
+    } finally {
+      syncingRef.current = false;
     }
+  }
+
+  function handleCountryChange(country: string) {
+    if (!country || country === wantedCountryRef.current) return;
+    wantedCountryRef.current = country;
+    syncShipping();
   }
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (!stripe || !elements) return;
+    if (shippingStatus === 'updating') return;
     setSubmitting(true);
     setErrorMsg(null);
+
+    // Never take payment until shipping is confirmed for the chosen country
+    if (wantedCountryRef.current !== confirmedCountryRef.current) {
+      const newTotal = await syncShipping();
+      if (newTotal === null || newTotal !== total) {
+        if (newTotal !== null) {
+          setErrorMsg('Shipping has been updated. Please check the new total, then pay.');
+        }
+        setSubmitting(false);
+        return;
+      }
+    }
 
     const origin = window.location.origin;
     const billingDetails: Record<string, unknown> = { email: email.trim() || undefined };
@@ -210,22 +251,39 @@ function CheckoutForm({
         </div>
         <div className="flex justify-between text-muted-foreground">
           <span>Shipping</span>
-          <span>{displayShipping === 0 ? 'Free' : `£${(displayShipping / 100).toFixed(2)}`}</span>
+          <span>
+            {shippingStatus === 'updating'
+              ? 'Updating…'
+              : shippingRate === 0 ? 'Free' : `£${(shippingRate / 100).toFixed(2)}`}
+          </span>
         </div>
         <div className="flex justify-between font-semibold pt-1">
           <span>Total</span>
-          <span>£{(displayTotal / 100).toFixed(2)}</span>
+          <span>£{(total / 100).toFixed(2)}</span>
         </div>
       </div>
+
+      {shippingStatus === 'error' && (
+        <p role="alert" className="text-sm text-red-600">
+          We couldn&apos;t work out shipping to your country, so you can&apos;t pay yet.{' '}
+          <button type="button" onClick={syncShipping} className="underline underline-offset-2 cursor-pointer">
+            Try again
+          </button>
+        </p>
+      )}
 
       <div className="flex flex-col sm:flex-row gap-3">
         <button
           type="submit"
-          disabled={!stripe || !elements || submitting}
+          disabled={!stripe || !elements || submitting || shippingStatus !== 'ready'}
           className="cursor-pointer group flex-1 border border-foreground py-3 px-6 text-sm tracking-widest uppercase transition-colors hover:bg-foreground hover:text-background disabled:opacity-50 disabled:cursor-not-allowed"
         >
           <span className="inline-block transition-transform group-hover:scale-105">
-            {submitting ? 'Processing...' : `[ Pay £${(displayTotal / 100).toFixed(2)} ]`}
+            {submitting
+              ? 'Processing...'
+              : shippingStatus === 'updating'
+                ? 'Updating shipping…'
+                : `[ Pay £${(total / 100).toFixed(2)} ]`}
           </span>
         </button>
         <button
@@ -293,9 +351,12 @@ export default function CheckoutClient({ allowedCountries, paymentFailed = false
       : loadStripe(PUBLISHABLE_KEY);
   }, [parsed]);
 
+  // Shipping confirmed for the customer's country; until then, the amounts the checkout started with
+  const [updatedTotals, setUpdatedTotals] = useState<{ shippingRate: number; total: number } | null>(null);
+
   const piData: CheckoutPiData | null = parsed;
-  const total = parsed?.total ?? 0;
-  const shippingRate = parsed?.shippingRate ?? cartShippingRate;
+  const total = updatedTotals?.total ?? parsed?.total ?? 0;
+  const shippingRate = updatedTotals?.shippingRate ?? parsed?.shippingRate ?? cartShippingRate;
 
   // After hydration, redirect away if there's no PI data (or it was bad).
   // This effect only navigates — it never calls setState in this component.
@@ -481,6 +542,7 @@ export default function CheckoutClient({ allowedCountries, paymentFailed = false
               cancelToken={piData.cancelToken}
               payingRef={payingRef}
               paymentFailed={paymentFailed}
+              onShippingChange={setUpdatedTotals}
               onBack={handleBack}
             />
           </Elements>

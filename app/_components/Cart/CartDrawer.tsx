@@ -4,8 +4,15 @@ import { CHECKOUT_STORAGE_KEY, useCart } from './CartContext';
 import { ImageWithFallback } from '../UI/Layout/ImageWithFallback';
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
+import type { ShippingRegion } from '@/app/_lib/shippingSettings';
 
-export function CartDrawer() {
+const SHIPPING_NOTES: Record<ShippingRegion, string> = {
+  gb: 'UK delivery only',
+  eu: 'Shipping to Europe may be more at checkout',
+  international: 'EU & international shipping may be more at checkout',
+};
+
+export function CartDrawer({ shippingRegion = 'gb' }: { shippingRegion?: ShippingRegion }) {
   const { items, count, isOpen, closeCart, removeItem, updateQuantity, clearCart, shippingRate } = useCart();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -175,7 +182,7 @@ export function CartDrawer() {
                 <span>{shippingRate === 0 ? 'Free' : `£${(shippingRate / 100).toFixed(2)}`}</span>
               </div>
               <p className="text-xs text-muted-foreground">
-                EU &amp; international shipping may be more at checkout
+                {SHIPPING_NOTES[shippingRegion]}
               </p>
             </div>
             <div className="flex items-center justify-between text-base font-semibold border-t border-muted pt-2">

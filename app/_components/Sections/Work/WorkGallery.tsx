@@ -279,6 +279,8 @@ export default function WorkGallery({ projects, categoryCounts, showCategories }
     : stockLevel;
 
   const handleCloseModal = () => {
+    // Close straight away rather than waiting for the URL change to come back
+    setModalOpen(false);
     router.back();
   };
 
