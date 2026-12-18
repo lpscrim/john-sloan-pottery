@@ -1,3 +1,4 @@
+import { getAdminUser } from '@/app/_lib/adminAuth';
 import { createServerSupabase } from '@/app/_lib/supabase';
 import EditProductClient from './EditProductClient';
 import type { AdminProduct } from './types';
@@ -59,6 +60,9 @@ export default async function EditProductPage({
 }: {
   searchParams: Promise<{ id?: string }>;
 }) {
+  // Load nothing until the server has confirmed an admin is logged in
+  if (!(await getAdminUser())) return null;
+
   const [products, shapes, glazes, params] = await Promise.all([
     getAdminProducts(),
     getMugShapes(),

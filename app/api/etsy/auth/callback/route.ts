@@ -1,7 +1,16 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { exchangeCodeForTokens } from '@/app/_lib/etsy';
+import { requireAdminUser } from '@/app/_lib/adminAuth';
 
 export async function GET(req: NextRequest) {
+  // Only a logged-in admin may connect an Etsy account. Without this, anyone could
+  // finish the sign-in with their own Etsy account and replace the shop's connection.
+  try {
+    await requireAdminUser();
+  } catch {
+    return NextResponse.redirect(new URL('/admin', req.url));
+  }
+
   const { searchParams } = new URL(req.url);
   const code = searchParams.get('code');
   const state = searchParams.get('state');

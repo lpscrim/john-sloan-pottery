@@ -1,7 +1,11 @@
+import { getAdminUser } from '@/app/_lib/adminAuth';
 import { getAboutContent } from '@/app/_lib/aboutContent';
 import AboutClient from './AboutClient';
 
 export default async function AdminAboutPage() {
+  // Load nothing until the server has confirmed an admin is logged in
+  if (!(await getAdminUser())) return null;
+
   const about = await getAboutContent();
 
   return (

@@ -1,9 +1,13 @@
+import { getAdminUser } from '@/app/_lib/adminAuth';
 import { getCategoriesVisible, getShippingRates, getShippingRegion } from '@/app/_lib/shippingSettings';
 import { ShippingForm } from './ShippingForm';
 import { ShippingRegionToggle } from './ShippingRegionToggle';
 import { CategoriesToggle } from './CategoriesToggle';
 
 export default async function SettingsPage() {
+  // Load nothing until the server has confirmed an admin is logged in
+  if (!(await getAdminUser())) return null;
+
   const [rates, shippingRegion, categoriesVisible] = await Promise.all([
     getShippingRates(),
     getShippingRegion(),

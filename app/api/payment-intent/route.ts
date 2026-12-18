@@ -149,11 +149,31 @@ export async function POST(req: NextRequest) {
 
       const shapeMap = new Map(shapeData.map((s) => [s.id, s]));
 
+      // Glaze names and notes come from the database, not from the browser
+      const glazeSlugs = [...new Set(customMugItems.flatMap((i) => [i.customMug!.glaze1Slug, i.customMug!.glaze2Slug]))]
+        .filter((slug): slug is string => typeof slug === 'string' && slug.length > 0);
+      const { data: glazeData, error: glazeError } = glazeSlugs.length
+        ? await supabase.from('glazes').select('slug, name, note').in('slug', glazeSlugs).eq('active', true)
+        : { data: [], error: null };
+
+      if (glazeError || !glazeData) {
+        await releaseActiveReservations();
+        return NextResponse.json({ error: 'Failed to load glazes' }, { status: 500 });
+      }
+
+      const glazeMap = new Map(glazeData.map((g) => [g.slug, g as { slug: string; name: string; note: string | null }]));
+
       for (const item of customMugItems) {
         const mugShape = shapeMap.get(item.customMug!.shapeId);
         if (!mugShape) {
           await releaseActiveReservations();
           return NextResponse.json({ error: 'Invalid mug type' }, { status: 400 });
+        }
+        const glaze1 = glazeMap.get(item.customMug!.glaze1Slug);
+        const glaze2 = glazeMap.get(item.customMug!.glaze2Slug);
+        if (!glaze1 || !glaze2) {
+          await releaseActiveReservations();
+          return NextResponse.json({ error: 'A glaze in your basket is no longer available' }, { status: 400 });
         }
         const itemPrice = mugShape.price_pence * item.quantity;
         customMugTotal += itemPrice;
@@ -163,8 +183,8 @@ export async function POST(req: NextRequest) {
           price: itemPrice,
           image: '',
           type: [
-            `${item.customMug!.glaze1Name} (base) — ${item.customMug!.glaze1Note || item.customMug!.glaze1Name}`,
-            `${item.customMug!.glaze2Name} (accent) — ${item.customMug!.glaze2Note || item.customMug!.glaze2Name}`,
+            `${glaze1.name} (base) — ${glaze1.note || glaze1.name}`,
+            `${glaze2.name} (accent) — ${glaze2.note || glaze2.name}`,
           ].join(', '),
         });
       }

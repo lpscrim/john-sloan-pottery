@@ -1,11 +1,14 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
 import { createBrowserSupabase } from "@/app/_lib/supabaseBrowser";
 import type { Session } from "@supabase/supabase-js";
 
 interface AdminAuthGateProps {
   children: React.ReactNode;
+  /** True when the server found a valid admin cookie and so sent the page */
+  serverAuthed: boolean;
 }
 
 async function syncAdminCookie(token: string | null) {
@@ -115,8 +118,22 @@ function ChangePasswordForm({ supabase }: { supabase: ReturnType<typeof createBr
   );
 }
 
-export default function AdminAuthGate({ children }: AdminAuthGateProps) {
+export default function AdminAuthGate({ children, serverAuthed }: AdminAuthGateProps) {
   const supabase = useMemo(() => createBrowserSupabase(), []);
+  const router = useRouter();
+  const refreshedForToken = useRef<string | null>(null);
+  const serverAuthedRef = useRef(serverAuthed);
+  useEffect(() => {
+    serverAuthedRef.current = serverAuthed;
+  }, [serverAuthed]);
+
+  // Once the login cookie is set, ask the server for the page it held back.
+  // Only once per token, so a server that still refuses can't cause a loop.
+  function loadPageAfterLogin(token: string) {
+    if (serverAuthedRef.current || refreshedForToken.current === token) return;
+    refreshedForToken.current = token;
+    router.refresh();
+  }
   const [session, setSession] = useState<Session | null>(null);
   const [loading, setLoading] = useState(true);
   const [email, setEmail] = useState("");
@@ -152,6 +169,8 @@ export default function AdminAuthGate({ children }: AdminAuthGateProps) {
         setError(result.error);
         await supabase.auth.signOut();
         setSession(null);
+      } else {
+        loadPageAfterLogin(currentSession.access_token);
       }
       setLoading(false);
       initialized = true;
@@ -168,6 +187,8 @@ export default function AdminAuthGate({ children }: AdminAuthGateProps) {
           setError(result.error);
           await supabase.auth.signOut();
           setSession(null);
+        } else if (nextSession) {
+          loadPageAfterLogin(nextSession.access_token);
         }
         setLoading(false);
       },
@@ -177,6 +198,8 @@ export default function AdminAuthGate({ children }: AdminAuthGateProps) {
       active = false;
       listener.subscription.unsubscribe();
     };
+    // loadPageAfterLogin only reads refs and the stable router
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [supabase]);
 
   async function handleSignIn(e: React.FormEvent) {
@@ -196,6 +219,8 @@ export default function AdminAuthGate({ children }: AdminAuthGateProps) {
   async function handleSignOut() {
     await supabase.auth.signOut();
     await syncAdminCookie(null);
+    refreshedForToken.current = null;
+    router.refresh();
   }
 
   if (loading) {

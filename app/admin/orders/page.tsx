@@ -1,6 +1,6 @@
 export const dynamic = 'force-dynamic';
 
-import { requireAdminUser } from '@/app/_lib/adminAuth';
+import { getAdminUser, requireAdminUser } from '@/app/_lib/adminAuth';
 import { getStripe } from '@/app/_lib/stripe';
 import { readReservedItems, type ReservedItem } from '@/app/_lib/reservedItems';
 import { createServerSupabase } from '@/app/_lib/supabase';
@@ -159,6 +159,9 @@ function formatDateTime(unix: number) {
 }
 
 export default async function OrdersPage() {
+  // Show the login form (from the admin layout) rather than an error page
+  if (!(await getAdminUser())) return null;
+
   const orders = await getOrders();
 
   const currency = orders[0]?.currency ?? 'gbp';
