@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getStripe } from '@/app/_lib/stripe';
-import { getShippingRates, resolveRateForCountry } from '@/app/_lib/shippingSettings';
+import { ALLOWED_COUNTRIES, getShippingRates, getShippingRegion, resolveRateForCountry } from '@/app/_lib/shippingSettings';
 import {
   calculateUpdatedPaymentIntentTotal,
   isUpdatablePaymentIntentStatus,
@@ -23,6 +23,10 @@ export async function POST(req: NextRequest) {
     // Validate country is a 2-letter ISO 3166-1 alpha-2 code
     if (!isValidCountryCode(country)) {
       return NextResponse.json({ error: 'Invalid country code' }, { status: 400 });
+    }
+
+    if (!ALLOWED_COUNTRIES[await getShippingRegion()].includes(country)) {
+      return NextResponse.json({ error: 'We do not ship to this country' }, { status: 400 });
     }
 
     const stripe = getStripe();
@@ -55,7 +59,10 @@ export async function POST(req: NextRequest) {
       paymentIntentId,
       {
         amount: newTotal,
-        metadata: { ...pi.metadata, shipping_amount: String(newShippingRate) },
+        // Keep the platform fee at 6.5% of the new total (see payment-intent/route.ts)
+        ...(clientAccountId ? { application_fee_amount: Math.round(newTotal * 0.065) } : {}),
+        // Only the shipping key: other keys may have changed since this was read
+        metadata: { shipping_amount: String(newShippingRate) },
       },
       stripeOpts,
     );
