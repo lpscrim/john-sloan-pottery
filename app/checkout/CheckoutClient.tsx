@@ -133,7 +133,7 @@ function CheckoutForm({
       const newTotal = await syncShipping();
       if (newTotal === null || newTotal !== total) {
         if (newTotal !== null) {
-          setErrorMsg('Shipping has been updated. Please check the new total, then pay.');
+          setErrorMsg('Shipping has been updated. Please check the new total, then place your order.');
         }
         setSubmitting(false);
         return;
@@ -272,6 +272,11 @@ function CheckoutForm({
         </p>
       )}
 
+      <p className="text-sm text-muted-foreground">
+        Your card is approved now but only charged once we confirm your order, usually within a few days.
+        If we can&apos;t fulfil it, you won&apos;t be charged.
+      </p>
+
       <div className="flex flex-col sm:flex-row gap-3">
         <button
           type="submit"
@@ -283,7 +288,7 @@ function CheckoutForm({
               ? 'Processing...'
               : shippingStatus === 'updating'
                 ? 'Updating shipping…'
-                : `[ Pay £${(total / 100).toFixed(2)} ]`}
+                : `[ Place order £${(total / 100).toFixed(2)} ]`}
           </span>
         </button>
         <button

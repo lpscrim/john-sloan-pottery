@@ -2,6 +2,7 @@
 import { revalidatePath } from 'next/cache';
 import { createServerSupabase } from '@/app/_lib/supabase';
 import { requireAdminUser } from '@/app/_lib/adminAuth';
+import { acceptOrderRequest, declineOrderRequest } from '@/app/_lib/reservations';
 
 export async function setDispatched(sessionId: string, dispatched: boolean) {
   await requireAdminUser();
@@ -20,4 +21,28 @@ export async function setDispatched(sessionId: string, dispatched: boolean) {
   );
   if (error) throw new Error(error.message);
   revalidatePath('/admin/orders');
+}
+
+function checkPaymentIntentId(id: unknown): asserts id is string {
+  if (typeof id !== 'string' || !/^pi_[A-Za-z0-9_]{1,250}$/.test(id)) throw new Error('Invalid order');
+}
+
+/** Takes the payment for an order request. */
+export async function acceptOrder(paymentIntentId: string): Promise<{ ok: boolean; message?: string }> {
+  await requireAdminUser();
+  checkPaymentIntentId(paymentIntentId);
+  const ok = await acceptOrderRequest(paymentIntentId);
+  revalidatePath('/admin/orders');
+  return ok ? { ok } : { ok, message: 'This order is no longer waiting. Refresh the page.' };
+}
+
+/** Releases the card hold (customer not charged) and puts the pieces back on sale. */
+export async function declineOrder(paymentIntentId: string): Promise<{ ok: boolean; message?: string }> {
+  await requireAdminUser();
+  checkPaymentIntentId(paymentIntentId);
+  const ok = await declineOrderRequest(paymentIntentId);
+  revalidatePath('/admin/orders');
+  revalidatePath('/shop');
+  revalidatePath('/');
+  return ok ? { ok } : { ok, message: 'This order is no longer waiting. Refresh the page.' };
 }

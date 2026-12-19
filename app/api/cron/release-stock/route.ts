@@ -1,9 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { releaseExpiredReservations } from '@/app/_lib/reservations';
+import { handleOrderRequestDeadlines, releaseExpiredReservations } from '@/app/_lib/reservations';
+import { sendOrderRequestReminder } from '@/app/_lib/orderRequests';
 
 export const dynamic = 'force-dynamic';
 
-/** Called by Vercel Cron (see vercel.json), which sends CRON_SECRET as a bearer token. */
+/**
+ * Releases unpaid checkouts, and reminds John about / auto-declines order requests near their deadline.
+ * Called by Vercel Cron (see vercel.json), which sends CRON_SECRET as a bearer token. */
 export async function GET(req: NextRequest) {
   const secret = process.env.CRON_SECRET;
   if (!secret) {
@@ -14,5 +17,7 @@ export async function GET(req: NextRequest) {
   }
 
   const result = await releaseExpiredReservations();
-  return NextResponse.json(result, { status: result.failed > 0 ? 500 : 200 });
+  const requests = await handleOrderRequestDeadlines(sendOrderRequestReminder);
+  const failed = result.failed + requests.failed;
+  return NextResponse.json({ ...result, requests }, { status: failed > 0 ? 500 : 200 });
 }

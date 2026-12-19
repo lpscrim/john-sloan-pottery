@@ -157,7 +157,7 @@ All payments are **direct charges** on the artist's connected account. Stripe fe
 - **Admin edit → Etsy**: When stock is changed via `/admin/edit-product` and saved, the new stock level is pushed to the linked Etsy listing immediately
 - **Etsy sale → App**: A Vercel Cron job polls `/api/etsy/poll` every 10 minutes. If Etsy stock is lower than app stock, the app stock is reduced to match. If Etsy stock is higher (manual restock on Etsy), the app stock is raised to match
 - **Etsy sync schedule**: `.github/workflows/etsy-sync.yml` calls `/api/etsy/poll` every 4 hours with `CRON_SECRET`. It can also be triggered from the admin Etsy Sync page
-- **Unpaid checkouts**: `vercel.json` runs `/api/cron/release-stock` every 10 minutes (needs Vercel Pro and `CRON_SECRET`). It puts stock back when a checkout hasn't been paid within 30 minutes
+- **Unpaid checkouts**: `vercel.json` runs `/api/cron/release-stock` every 10 minutes (needs Vercel Pro and `CRON_SECRET`). It puts stock back when a checkout hasn't been paid within 30 minutes, reminds John about order requests with under 48 hours left, and declines them automatically 12 hours before Stripe's deadline
 
 ---
 

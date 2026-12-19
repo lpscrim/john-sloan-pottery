@@ -2,11 +2,14 @@ export const dynamic = 'force-dynamic';
 
 import { getAdminUser, requireAdminUser } from '@/app/_lib/adminAuth';
 import { getStripe } from '@/app/_lib/stripe';
-import { readReservedItems, type ReservedItem } from '@/app/_lib/reservedItems';
+import { etsySoldPriceIds, readReservedItems, type ReservedItem } from '@/app/_lib/reservedItems';
+import { acceptDeadline, AWAITING_ACCEPT } from '@/app/_lib/reservations';
+import { formatDeadline } from '@/app/_lib/orderRequests';
 import { createServerSupabase } from '@/app/_lib/supabase';
 import Image from 'next/image';
 import type Stripe from 'stripe';
 import { DispatchButton } from './DispatchButton';
+import { RequestButtons } from './RequestButtons';
 import { ExportButton, type ExportOrder } from './ExportButton';
 
 interface ShippingAddress {
@@ -42,6 +45,12 @@ interface Order {
   paymentStatus: string;
   dispatched: boolean;
   dispatchedAt: string | null;
+  /** Card approved, waiting for John to accept (not charged yet) */
+  awaiting: boolean;
+  /** Unix seconds: accept by then or it is declined automatically */
+  acceptBy: number | null;
+  /** A piece in the order sold on Etsy while it was waiting */
+  soldOnEtsy: boolean;
 }
 
 async function getOrders(): Promise<Order[]> {
@@ -60,7 +69,10 @@ async function getOrders(): Promise<Order[]> {
     stripeOpts,
   );
 
-  const succeeded = paymentIntents.data.filter((pi) => pi.status === 'succeeded');
+  // Completed orders, plus requests waiting for John to accept
+  const succeeded = paymentIntents.data.filter(
+    (pi) => pi.status === 'succeeded' || pi.status === AWAITING_ACCEPT,
+  );
 
   // Fetch dispatch statuses — we reuse the stripe_session_id column with PI IDs
   const piIds = succeeded.map((pi) => pi.id);
@@ -114,6 +126,8 @@ async function getOrders(): Promise<Order[]> {
       null;
 
     const dispatch = dispatchMap.get(pi.id) ?? { dispatched: false, dispatched_at: null };
+    const awaiting = pi.status === AWAITING_ACCEPT;
+    const soldIds = etsySoldPriceIds(pi.metadata);
 
     return {
       id: pi.id,
@@ -138,6 +152,9 @@ async function getOrders(): Promise<Order[]> {
       })),
       dispatched: dispatch.dispatched,
       dispatchedAt: dispatch.dispatched_at,
+      awaiting,
+      acceptBy: awaiting ? acceptDeadline(pi) : null,
+      soldOnEtsy: awaiting && reservedItems.some((item) => item.stripe_price_id && soldIds.has(item.stripe_price_id)),
     };
   });
 }
@@ -162,7 +179,9 @@ export default async function OrdersPage() {
   // Show the login form (from the admin layout) rather than an error page
   if (!(await getAdminUser())) return null;
 
-  const orders = await getOrders();
+  const allOrders = await getOrders();
+  const requests = allOrders.filter((o) => o.awaiting).sort((a, b) => (a.acceptBy ?? 0) - (b.acceptBy ?? 0));
+  const orders = allOrders.filter((o) => !o.awaiting);
 
   const currency = orders[0]?.currency ?? 'gbp';
   const totalRevenue = orders.reduce((s, o) => s + o.amountTotal, 0);
@@ -199,6 +218,21 @@ export default async function OrdersPage() {
           {orders.length > 0 && <ExportButton orders={exportOrders} />}
         </div>
 
+        {/* Order requests waiting for John */}
+        {requests.length > 0 && (
+          <div className="space-y-4">
+            <div>
+              <h2 className="text-2xl tracking-tight">WAITING FOR YOU ({requests.length})</h2>
+              <p className="text-base text-muted-foreground mt-1">
+                These customers&apos; cards are approved but not charged. Accept to take the payment, or decline to cancel the order at no cost to them.
+              </p>
+            </div>
+            {requests.map((order) => (
+              <OrderCard key={order.id} order={order} />
+            ))}
+          </div>
+        )}
+
         {/* Summary stats */}
         {orders.length > 0 && (
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
@@ -223,106 +257,134 @@ export default async function OrdersPage() {
 
         {/* Orders */}
         {orders.length === 0 ? (
-          <p className="text-base text-muted-foreground">No orders yet.</p>
+          <p className="text-base text-muted-foreground">{requests.length > 0 ? 'No completed orders yet.' : 'No orders yet.'}</p>
         ) : (
           <div className="space-y-4">
             {orders.map((order) => (
-              <div
-                key={order.id}
-                className="rounded-md border border-muted bg-background px-5 py-4 space-y-4"
-              >
-                {/* Date/time + dispatch */}
-                <div className="flex items-start justify-between gap-4 flex-wrap">
-                  <p className="text-base text-muted-foreground">{formatDateTime(order.created)}</p>
-                  <DispatchButton
-                    sessionId={order.id}
-                    dispatched={order.dispatched}
-                    dispatchedAt={order.dispatchedAt}
-                  />
-                </div>
-
-                {/* Customer details */}
-                <div className="space-y-0.5">
-                  {order.name && <p className="text-base font-medium">{order.name}</p>}
-                  {order.email && <p className="text-base text-muted-foreground">{order.email}</p>}
-                  {order.phone && <p className="text-base text-muted-foreground">{order.phone}</p>}
-                  {order.shippingAddress && (
-                    <p className="text-base text-muted-foreground">
-                      {[
-                        order.shippingAddress.line1,
-                        order.shippingAddress.line2,
-                        order.shippingAddress.city,
-                        order.shippingAddress.postalCode,
-                        order.shippingAddress.country,
-                      ]
-                        .filter(Boolean)
-                        .join(', ')}
-                    </p>
-                  )}
-                </div>
-
-                {/* Items with thumbnails */}
-                <div className="border-t border-muted pt-3 space-y-2">
-                  {order.items.map((item, i) => (
-                    <div key={i} className="flex items-center gap-3 text-base">
-                      {item.imageUrl ? (
-                        <Image
-                          src={item.imageUrl}
-                          alt={item.name}
-                          width={48}
-                          height={48}
-                          className="rounded object-cover shrink-0 w-12 h-12"
-                        />
-                      ) : (
-                        <div className="w-12 h-12 rounded bg-muted shrink-0" />
-                      )}
-                      <span className="text-muted-foreground flex-1">
-                        {item.quantity > 1 ? `${item.quantity}× ` : ''}
-                        {item.name}
-                      </span>
-                      <span className="shrink-0">{formatMoney(item.amount, item.currency)}</span>
-                    </div>
-                  ))}
-                </div>
-
-                {/* Financial breakdown */}
-                <div className="border-t border-muted pt-3 space-y-1 text-base">
-                  <div className="flex justify-between">
-                    <span className="text-muted-foreground">Subtotal</span>
-                    <span>{formatMoney(order.amountTotal - (order.shippingCost ?? 0), order.currency)}</span>
-                  </div>
-                  {order.shippingCost !== null && (
-                    <div className="flex justify-between">
-                      <span className="text-muted-foreground">Shipping</span>
-                      <span>{order.shippingCost === 0 ? 'Free' : formatMoney(order.shippingCost, order.currency)}</span>
-                    </div>
-                  )}
-                  <div className="flex justify-between font-medium">
-                    <span>Total</span>
-                    <span>{formatMoney(order.amountTotal, order.currency)}</span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="text-muted-foreground">Platform fee (6.5%)</span>
-                    <span>−{formatMoney(order.myFee, order.currency)}</span>
-                  </div>
-                  {order.stripeFee !== null && (
-                    <div className="flex justify-between">
-                      <span className="text-muted-foreground">Stripe fee</span>
-                      <span>−{formatMoney(order.stripeFee, order.currency)}</span>
-                    </div>
-                  )}
-                  <div className="flex justify-between font-medium pt-1 border-t border-muted">
-                    <span>Net to artist</span>
-                    <span>{formatMoney(order.amountTotal - order.myFee - (order.stripeFee ?? 0), order.currency)}</span>
-                  </div>
-                </div>
-
-                <p className="text-base text-muted-foreground font-mono">pi: {order.id}</p>
-              </div>
+              <OrderCard key={order.id} order={order} />
             ))}
           </div>
         )}
       </div>
+    </div>
+  );
+}
+
+function OrderCard({ order }: { order: Order }) {
+  return (
+    <div
+      className="rounded-md border border-muted bg-background px-5 py-4 space-y-4"
+    >
+      {/* Date/time + dispatch */}
+      <div className="flex items-start justify-between gap-4 flex-wrap">
+        <p className="text-base text-muted-foreground">{formatDateTime(order.created)}</p>
+        {order.awaiting ? (
+          <RequestButtons
+            paymentIntentId={order.id}
+            total={formatMoney(order.amountTotal, order.currency)}
+            soldOnEtsy={order.soldOnEtsy}
+          />
+        ) : (
+          <DispatchButton
+            sessionId={order.id}
+            dispatched={order.dispatched}
+            dispatchedAt={order.dispatchedAt}
+          />
+        )}
+      </div>
+
+      {order.awaiting && (
+        <div className="space-y-1">
+          {order.acceptBy && (
+            <p className="text-base">
+              Not charged yet. Accept by <strong>{formatDeadline(order.acceptBy)}</strong> (UK time), or it is declined automatically.
+            </p>
+          )}
+          {order.soldOnEtsy && (
+            <p role="alert" className="text-base text-red-600">
+              A piece in this order has sold on Etsy. Decline it, and let the customer know if you like.
+            </p>
+          )}
+        </div>
+      )}
+
+      {/* Customer details */}
+      <div className="space-y-0.5">
+        {order.name && <p className="text-base font-medium">{order.name}</p>}
+        {order.email && <p className="text-base text-muted-foreground">{order.email}</p>}
+        {order.phone && <p className="text-base text-muted-foreground">{order.phone}</p>}
+        {order.shippingAddress && (
+          <p className="text-base text-muted-foreground">
+            {[
+              order.shippingAddress.line1,
+              order.shippingAddress.line2,
+              order.shippingAddress.city,
+              order.shippingAddress.postalCode,
+              order.shippingAddress.country,
+            ]
+              .filter(Boolean)
+              .join(', ')}
+          </p>
+        )}
+      </div>
+
+      {/* Items with thumbnails */}
+      <div className="border-t border-muted pt-3 space-y-2">
+        {order.items.map((item, i) => (
+          <div key={i} className="flex items-center gap-3 text-base">
+            {item.imageUrl ? (
+              <Image
+                src={item.imageUrl}
+                alt={item.name}
+                width={48}
+                height={48}
+                className="rounded object-cover shrink-0 w-12 h-12"
+              />
+            ) : (
+              <div className="w-12 h-12 rounded bg-muted shrink-0" />
+            )}
+            <span className="text-muted-foreground flex-1">
+              {item.quantity > 1 ? `${item.quantity}× ` : ''}
+              {item.name}
+            </span>
+            <span className="shrink-0">{formatMoney(item.amount, item.currency)}</span>
+          </div>
+        ))}
+      </div>
+
+      {/* Financial breakdown */}
+      <div className="border-t border-muted pt-3 space-y-1 text-base">
+        <div className="flex justify-between">
+          <span className="text-muted-foreground">Subtotal</span>
+          <span>{formatMoney(order.amountTotal - (order.shippingCost ?? 0), order.currency)}</span>
+        </div>
+        {order.shippingCost !== null && (
+          <div className="flex justify-between">
+            <span className="text-muted-foreground">Shipping</span>
+            <span>{order.shippingCost === 0 ? 'Free' : formatMoney(order.shippingCost, order.currency)}</span>
+          </div>
+        )}
+        <div className="flex justify-between font-medium">
+          <span>Total</span>
+          <span>{formatMoney(order.amountTotal, order.currency)}</span>
+        </div>
+        <div className="flex justify-between">
+          <span className="text-muted-foreground">Platform fee (6.5%)</span>
+          <span>−{formatMoney(order.myFee, order.currency)}</span>
+        </div>
+        {order.stripeFee !== null && (
+          <div className="flex justify-between">
+            <span className="text-muted-foreground">Stripe fee</span>
+            <span>−{formatMoney(order.stripeFee, order.currency)}</span>
+          </div>
+        )}
+        <div className="flex justify-between font-medium pt-1 border-t border-muted">
+          <span>Net to artist{order.awaiting ? ' (once accepted)' : ''}</span>
+          <span>{formatMoney(order.amountTotal - order.myFee - (order.stripeFee ?? 0), order.currency)}</span>
+        </div>
+      </div>
+
+      <p className="text-base text-muted-foreground font-mono">pi: {order.id}</p>
     </div>
   );
 }

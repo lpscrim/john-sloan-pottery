@@ -48,7 +48,9 @@ export default async function SuccessPage({ searchParams }: SuccessPageProps) {
   }
 
   // Back from a payment page without paying: the items are still reserved, so let them retry
-  if (pi.status !== "succeeded") redirect("/checkout?payment=failed");
+  // Orders are accepted by hand: "requires_capture" means the card is approved, not yet charged
+  const isRequest = pi.status === "requires_capture";
+  if (pi.status !== "succeeded" && !isRequest) redirect("/checkout?payment=failed");
 
   let reservedItems: ReservedItem[] = [];
   try {
@@ -82,10 +84,29 @@ export default async function SuccessPage({ searchParams }: SuccessPageProps) {
       <ClearCart />
 
       <h1 className="text-3xl md:text-5xl tracking-tight mb-4">THANK YOU</h1>
-      <p className="text-muted-foreground mb-8">
-        Your order has been confirmed. A receipt has been sent to{" "}
-        <span className="text-foreground">{billingEmail}</span>.
-      </p>
+      {isRequest ? (
+        <div className="text-muted-foreground mb-8 space-y-3">
+          <p>
+            Your order has been placed. Your card has been approved but{" "}
+            <span className="text-foreground">not charged yet</span>.
+          </p>
+          <p>
+            Each piece is one of a kind, so we check it&apos;s ready to send before taking payment.
+            You&apos;ll only be charged once your order is confirmed, usually within a few days.
+            If we can&apos;t fulfil it, the approval is released and you won&apos;t be charged.
+          </p>
+          {billingEmail && (
+            <p>
+              We&apos;ll be in touch at <span className="text-foreground">{billingEmail}</span> if we need anything.
+            </p>
+          )}
+        </div>
+      ) : (
+        <p className="text-muted-foreground mb-8">
+          Your order has been confirmed. A receipt has been sent to{" "}
+          <span className="text-foreground">{billingEmail}</span>.
+        </p>
+      )}
 
       {/* Customer details */}
       <div className="mb-10 space-y-1 text-sm">
