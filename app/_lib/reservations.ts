@@ -182,6 +182,7 @@ export async function declineOrderRequest(paymentIntentId: string): Promise<bool
  */
 export async function handleOrderRequestDeadlines(
   remind: (pi: Stripe.PaymentIntent, deadline: number) => Promise<void>,
+  onDeclined: (pi: Stripe.PaymentIntent) => Promise<unknown> = async () => {},
   now = Date.now(),
 ) {
   const stripe = getStripe();
@@ -201,7 +202,10 @@ export async function handleOrderRequestDeadlines(
     try {
       if (deadline - nowSeconds <= AUTO_DECLINE_HOURS * 60 * 60) {
         await stripe.paymentIntents.update(pi.id, { metadata: { auto_declined: 'true' } }, opts);
-        if (await releaseReservation(pi, [AWAITING_ACCEPT])) declined++;
+        if (await releaseReservation(pi, [AWAITING_ACCEPT])) {
+          declined++;
+          await onDeclined(pi);
+        }
       } else if (deadline - nowSeconds <= REMINDER_HOURS * 60 * 60 && pi.metadata?.reminder_sent !== 'true') {
         await remind(pi, deadline);
         await stripe.paymentIntents.update(pi.id, { metadata: { reminder_sent: 'true' } }, opts);

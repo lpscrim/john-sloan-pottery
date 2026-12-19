@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { handleOrderRequestDeadlines, releaseExpiredReservations } from '@/app/_lib/reservations';
 import { sendOrderRequestReminder } from '@/app/_lib/orderRequests';
+import { sendCustomerEmailFor } from '@/app/_lib/customerEmails';
 
 export const dynamic = 'force-dynamic';
 
@@ -17,7 +18,9 @@ export async function GET(req: NextRequest) {
   }
 
   const result = await releaseExpiredReservations();
-  const requests = await handleOrderRequestDeadlines(sendOrderRequestReminder);
+  const requests = await handleOrderRequestDeadlines(sendOrderRequestReminder, (pi) =>
+    sendCustomerEmailFor('declined', pi.id),
+  );
   const failed = result.failed + requests.failed;
   return NextResponse.json({ ...result, requests }, { status: failed > 0 ? 500 : 200 });
 }
