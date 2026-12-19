@@ -79,8 +79,9 @@ Everything that touches money, stock, or the database runs **server-side only** 
 | `STRIPE_CONNECT_WEBHOOK_SECRET` | Webhook handler | Connect forwarded events secret (preferred) |
 | `STRIPE_CONNECT_CLIENT_ACCOUNT_ID` | Payment routes | Artist's `acct_...` connected account ID |
 | `RESEND_API_KEY` | Webhook + contact | From Resend dashboard |
-| `RESEND_FROM_EMAIL` | Webhook + contact | Must be a verified Resend sender domain |
+| `RESEND_FROM_EMAIL` | Webhook + contact | Must be a verified Resend sender domain, e.g. `John Sloan Pottery <orders@yourdomain.com>` |
 | `NOTIFY_EMAIL` | Webhook + contact | Comma-separated order/contact notification recipients |
+| `ORDER_REPLY_TO_EMAIL` | Customer emails | Where customers' replies go (e.g. the artist's inbox). Defaults to the first `NOTIFY_EMAIL` |
 | `ADMIN_EMAIL_ALLOWLIST` | Auth | Comma-separated admin email addresses |
 | `NEXT_PUBLIC_SITE_URL` | Auth, Etsy OAuth | e.g. `https://yourdomain.com` |
 | `REVALIDATE_SECRET` | `/api/revalidate` | Bearer token for external cache busting |
@@ -413,13 +414,14 @@ PaymentIntents are created with `capture_method: 'manual'`. At checkout the cust
 - Stock is taken and Etsy is updated when the card is approved, so a piece can't sell twice while it waits.
 - If a waiting piece sells on Etsy, the order is flagged (`etsy_sold` metadata), Accept is disabled, and John declines it.
 - Card approvals last about 7 days (`capture_before` on the charge). `/api/cron/release-stock` emails `NOTIFY_EMAIL` a reminder when under 48 hours are left, and declines the order automatically 12 hours before the deadline.
+- Customers are emailed "Order confirmed" when John accepts and "About your order" (not charged) when he declines or it is declined automatically. Replies go to `ORDER_REPLY_TO_EMAIL`.
 - Declining doesn't raise the Etsy quantity again (that can cost a renewal fee); relist on Etsy by hand if wanted.
 
 ### `charge.succeeded`
 
 Fired when the card is approved (`charge.captured` is false for an order request). The route:
 
-- Calls `notifyClientFromCharge()` — emails `NOTIFY_EMAIL` via Resend. For an order request the subject is "Order request — accept or decline by …" with a link to Admin → Orders.
+- Calls `notifyClientFromCharge()` — emails `NOTIFY_EMAIL` via Resend (reply goes to the customer), and emails the customer "Order received" (or "Order confirmed" if charged at once). Each email is sent at most once (Resend idempotency keys); if one fails the route returns 500 so Stripe retries. For an order request the subject is "Order request — accept or decline by …" with a link to Admin → Orders.
 - Calls `syncEtsyStockAfterSale()` — triggers Make.com to update Etsy listing quantities.
 - Stock is **not** restored — the reservation made at PI creation time becomes the sale.
 

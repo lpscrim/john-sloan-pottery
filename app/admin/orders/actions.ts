@@ -3,6 +3,7 @@ import { revalidatePath } from 'next/cache';
 import { createServerSupabase } from '@/app/_lib/supabase';
 import { requireAdminUser } from '@/app/_lib/adminAuth';
 import { acceptOrderRequest, declineOrderRequest } from '@/app/_lib/reservations';
+import { sendCustomerEmailFor } from '@/app/_lib/customerEmails';
 
 export async function setDispatched(sessionId: string, dispatched: boolean) {
   await requireAdminUser();
@@ -33,7 +34,9 @@ export async function acceptOrder(paymentIntentId: string): Promise<{ ok: boolea
   checkPaymentIntentId(paymentIntentId);
   const ok = await acceptOrderRequest(paymentIntentId);
   revalidatePath('/admin/orders');
-  return ok ? { ok } : { ok, message: 'This order is no longer waiting. Refresh the page.' };
+  if (!ok) return { ok, message: 'This order is no longer waiting. Refresh the page.' };
+  const emailed = await sendCustomerEmailFor('confirmed', paymentIntentId);
+  return emailed ? { ok } : { ok, message: 'Payment taken, but the confirmation email to the customer could not be sent. Please email them.' };
 }
 
 /** Releases the card hold (customer not charged) and puts the pieces back on sale. */
@@ -44,5 +47,7 @@ export async function declineOrder(paymentIntentId: string): Promise<{ ok: boole
   revalidatePath('/admin/orders');
   revalidatePath('/shop');
   revalidatePath('/');
-  return ok ? { ok } : { ok, message: 'This order is no longer waiting. Refresh the page.' };
+  if (!ok) return { ok, message: 'This order is no longer waiting. Refresh the page.' };
+  const emailed = await sendCustomerEmailFor('declined', paymentIntentId);
+  return emailed ? { ok } : { ok, message: 'Order declined, but the email to the customer could not be sent. Please let them know.' };
 }

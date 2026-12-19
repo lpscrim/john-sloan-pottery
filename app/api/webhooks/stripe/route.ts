@@ -9,6 +9,7 @@ import { Resend } from 'resend';
 import { escapeHtml } from '@/app/_lib/escapeHtml';
 import { acceptDeadline } from '@/app/_lib/reservations';
 import { adminOrdersUrl, formatDeadline } from '@/app/_lib/orderRequests';
+import { fromAddress, sendCustomerEmail } from '@/app/_lib/customerEmails';
 
 export async function POST(req: NextRequest) {
   const stripe = getStripe();
@@ -46,8 +47,13 @@ export async function POST(req: NextRequest) {
       amount: charge.amount,
       currency: charge.currency,
     });
-    await notifyClientFromCharge(charge, stripe);
+    const emailsSent = await notifyClientFromCharge(charge, stripe);
     await syncEtsyStockAfterSale(charge, stripe);
+    if (!emailsSent) {
+      // Stripe retries the event. Emails that did send are not repeated (idempotency keys),
+      // and the Etsy update only sets the quantity again.
+      return NextResponse.json({ error: 'Order email failed' }, { status: 500 });
+    }
   }
 
   if (event.type === 'payment_intent.canceled') {
@@ -72,10 +78,14 @@ export async function POST(req: NextRequest) {
   return NextResponse.json({ received: true });
 }
 
-async function notifyClientFromCharge(charge: Stripe.Charge, stripe: ReturnType<typeof import('@/app/_lib/stripe').getStripe>) {
+/** Sends the order emails (to the shop and to the customer). Returns false if any could not be sent. */
+async function notifyClientFromCharge(
+  charge: Stripe.Charge,
+  stripe: ReturnType<typeof import('@/app/_lib/stripe').getStripe>,
+): Promise<boolean> {
   const apiKey = process.env.RESEND_API_KEY;
-  const notifyEmail = process.env.NOTIFY_EMAIL;
-  if (!apiKey || !notifyEmail) return;
+  if (!apiKey) return true;
+  const notifyEmail = process.env.NOTIFY_EMAIL ?? '';
 
   const resend = new Resend(apiKey);
   const recipients = notifyEmail.split(',').map((e) => e.trim()).filter(Boolean);
@@ -192,20 +202,38 @@ async function notifyClientFromCharge(charge: Stripe.Charge, stripe: ReturnType<
     <p style="color:#888;font-size:12px;margin-top:12px">Charge: ${charge.id} | Payment Intent: ${pi?.id ?? 'N/A'}</p>
   `;
 
-  try {
-    const fromAddress = process.env.RESEND_FROM_EMAIL ?? 'onboarding@resend.dev';
-    const result = await resend.emails.send({
-      from: fromAddress,
-      to: recipients,
-      subject: isRequest
-        ? `Order request — accept or decline${deadline ? ` by ${deadline}` : ''} — ${billingName ?? billingEmail ?? charge.id}`
-        : `New Order — ${billingName ?? billingEmail ?? charge.id}`,
-      html,
-    });
-    console.log('[NOTIFY EMAIL RESULT]', JSON.stringify(result));
-  } catch (err) {
-    console.error('[NOTIFY EMAIL FAILED]', err);
+  let ownerSent = true;
+  if (recipients.length > 0) {
+    try {
+      const { data, error } = await resend.emails.send(
+        {
+          from: fromAddress(),
+          to: recipients,
+          // Replying to the order email goes straight to the customer
+          replyTo: billingEmail ?? undefined,
+          subject: isRequest
+            ? `Order request — accept or decline${deadline ? ` by ${deadline}` : ''} — ${billingName ?? billingEmail ?? charge.id}`
+            : `New Order — ${billingName ?? billingEmail ?? charge.id}`,
+          html,
+        },
+        { idempotencyKey: `order-owner/${charge.id}` },
+      );
+      if (error && error.name !== 'invalid_idempotent_request') {
+        console.error('[NOTIFY EMAIL FAILED]', charge.id, error.name, error.message);
+        ownerSent = false;
+      } else {
+        console.log('[NOTIFY EMAIL SENT]', charge.id, data?.id ?? 'already sent');
+      }
+    } catch (err) {
+      console.error('[NOTIFY EMAIL FAILED]', charge.id, err);
+      ownerSent = false;
+    }
   }
+
+  // The customer's own email: "order received" while waiting for John, "confirmed" if charged at once
+  const customerSent = pi ? await sendCustomerEmail(isRequest ? 'received' : 'confirmed', pi, charge) : true;
+
+  return ownerSent && customerSent;
 }
 
 /**

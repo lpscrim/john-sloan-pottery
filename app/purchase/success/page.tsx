@@ -97,7 +97,7 @@ export default async function SuccessPage({ searchParams }: SuccessPageProps) {
           </p>
           {billingEmail && (
             <p>
-              We&apos;ll be in touch at <span className="text-foreground">{billingEmail}</span> if we need anything.
+              We&apos;ve emailed a copy of your order to <span className="text-foreground">{billingEmail}</span>, and we&apos;ll email again once it&apos;s confirmed.
             </p>
           )}
         </div>

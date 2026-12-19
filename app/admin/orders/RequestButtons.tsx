@@ -25,6 +25,8 @@ export function RequestButtons({ paymentIntentId, total, soldOnEtsy }: Props) {
       try {
         const result = action === 'accept' ? await acceptOrder(paymentIntentId) : await declineOrder(paymentIntentId);
         if (!result.ok) setError(result.message ?? 'Could not update this order.');
+        // Done, but something needs John's attention (the order card disappears, so use an alert)
+        else if (result.message) window.alert(result.message);
       } catch {
         setError(`Could not ${action} this order. Please try again.`);
       }
