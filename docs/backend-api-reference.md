@@ -405,11 +405,21 @@ Stripe calls this endpoint after each significant event. The route:
 2. Verifies the Stripe signature using `stripe.webhooks.constructEvent()`. Tries `STRIPE_CONNECT_WEBHOOK_SECRET` first (for Connect events), falls back to `STRIPE_WEBHOOK_SECRET`.
 3. Returns 400 if verification fails — this prevents spoofed webhook calls.
 
+### Orders are accepted by hand (manual capture)
+
+PaymentIntents are created with `capture_method: 'manual'`. At checkout the customer's card is approved but not charged, and the PaymentIntent waits in `requires_capture`.
+
+- **Admin → Orders** lists these under "Waiting for you". **Accept** captures the payment. **Decline** cancels the PaymentIntent: the customer is never charged and the stock is put back (except pieces that sold on Etsy meanwhile).
+- Stock is taken and Etsy is updated when the card is approved, so a piece can't sell twice while it waits.
+- If a waiting piece sells on Etsy, the order is flagged (`etsy_sold` metadata), Accept is disabled, and John declines it.
+- Card approvals last about 7 days (`capture_before` on the charge). `/api/cron/release-stock` emails `NOTIFY_EMAIL` a reminder when under 48 hours are left, and declines the order automatically 12 hours before the deadline.
+- Declining doesn't raise the Etsy quantity again (that can cost a renewal fee); relist on Etsy by hand if wanted.
+
 ### `charge.succeeded`
 
-Fired after a successful payment. The route:
+Fired when the card is approved (`charge.captured` is false for an order request). The route:
 
-- Calls `notifyClientFromCharge()` — sends the order confirmation email via Resend.
+- Calls `notifyClientFromCharge()` — emails `NOTIFY_EMAIL` via Resend. For an order request the subject is "Order request — accept or decline by …" with a link to Admin → Orders.
 - Calls `syncEtsyStockAfterSale()` — triggers Make.com to update Etsy listing quantities.
 - Stock is **not** restored — the reservation made at PI creation time becomes the sale.
 

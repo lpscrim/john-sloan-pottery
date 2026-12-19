@@ -7,6 +7,8 @@ import { revalidatePath } from 'next/cache';
 import type Stripe from 'stripe';
 import { Resend } from 'resend';
 import { escapeHtml } from '@/app/_lib/escapeHtml';
+import { acceptDeadline } from '@/app/_lib/reservations';
+import { adminOrdersUrl, formatDeadline } from '@/app/_lib/orderRequests';
 
 export async function POST(req: NextRequest) {
   const stripe = getStripe();
@@ -32,6 +34,9 @@ export async function POST(req: NextRequest) {
   // balance_transaction is guaranteed to exist by the time charge.succeeded fires,
   // whereas on payment_intent.succeeded it may not be populated yet.
   // We still listen to payment_intent.canceled for stock restoration.
+  // Orders are taken with manual capture: charge.succeeded fires when the card is
+  // approved (charge.captured is false), which is when the order request arrives.
+  // Stock is already taken and Etsy is updated then, so the piece can't sell twice.
 
   if (event.type === 'charge.succeeded') {
     const charge = event.data.object as Stripe.Charge;
@@ -155,8 +160,21 @@ async function notifyClientFromCharge(charge: Stripe.Charge, stripe: ReturnType<
     itemsHtml = '<p>See Stripe dashboard for items</p>';
   }
 
+  // An order waiting for John to accept: the card is approved but not charged yet
+  const isRequest = !charge.captured;
+  const deadline = pi ? formatDeadline(acceptDeadline({ ...pi, latest_charge: charge })) : null;
+  const requestHtml = isRequest
+    ? `<div style="border:2px solid #222;padding:12px 16px;margin:0 0 16px;max-width:520px">
+        <p style="margin:0 0 6px;font-weight:600">Accept or decline this order${deadline ? ` by ${deadline} (UK time)` : ''}.</p>
+        <p style="margin:0 0 6px">The customer's card is approved but not charged until you accept.
+        If you decline, or don't answer in time, they aren't charged and the pieces go back on sale.</p>
+        <p style="margin:0"><a href="${escapeHtml(adminOrdersUrl())}">Open orders to accept or decline</a></p>
+      </div>`
+    : '';
+
   const html = `
-    <h2>New Order — ${escapeHtml(billingName ?? 'New Customer')}</h2>
+    ${requestHtml}
+    <h2>${isRequest ? 'New order request' : 'New Order'} — ${escapeHtml(billingName ?? 'New Customer')}</h2>
     <p><strong>Customer:</strong> ${escapeHtml(billingName ?? 'Unknown')}<br>
     <strong>Email:</strong> ${escapeHtml(billingEmail ?? 'Unknown')}<br>
     <strong>Phone:</strong> ${escapeHtml(phone)}</p>
@@ -169,7 +187,7 @@ async function notifyClientFromCharge(charge: Stripe.Charge, stripe: ReturnType<
       <tr><td style="padding:3px 0;font-weight:600">Total</td><td style="text-align:right;font-weight:600">${fmt(amountTotal)}</td></tr>
       <tr><td style="color:#555;padding:3px 0;border-top:1px solid #eee">Platform fee (6.5%)</td><td style="text-align:right;border-top:1px solid #eee">−${fmt(platformFee)}</td></tr>
       <tr><td style="color:#555;padding:3px 0">Stripe processing fee</td><td style="text-align:right">${stripeFee !== null ? `−${fmt(stripeFee)}` : 'See dashboard'}</td></tr>
-      <tr><td style="padding:3px 0;font-weight:600;border-top:1px solid #eee">Net to you</td><td style="text-align:right;font-weight:600;border-top:1px solid #eee">${netToClient !== null ? fmt(netToClient) : 'See dashboard'}</td></tr>
+      <tr><td style="padding:3px 0;font-weight:600;border-top:1px solid #eee">Net to you${isRequest ? ' (once accepted)' : ''}</td><td style="text-align:right;font-weight:600;border-top:1px solid #eee">${netToClient !== null ? fmt(netToClient) : 'See dashboard'}</td></tr>
     </table>
     <p style="color:#888;font-size:12px;margin-top:12px">Charge: ${charge.id} | Payment Intent: ${pi?.id ?? 'N/A'}</p>
   `;
@@ -179,7 +197,9 @@ async function notifyClientFromCharge(charge: Stripe.Charge, stripe: ReturnType<
     const result = await resend.emails.send({
       from: fromAddress,
       to: recipients,
-      subject: `New Order — ${billingName ?? billingEmail ?? charge.id}`,
+      subject: isRequest
+        ? `Order request — accept or decline${deadline ? ` by ${deadline}` : ''} — ${billingName ?? billingEmail ?? charge.id}`
+        : `New Order — ${billingName ?? billingEmail ?? charge.id}`,
       html,
     });
     console.log('[NOTIFY EMAIL RESULT]', JSON.stringify(result));

@@ -215,6 +215,8 @@ export async function POST(req: NextRequest) {
         amount: totalAmount,
         currency: 'gbp',
         automatic_payment_methods: { enabled: true },
+        // The card is approved now and only charged when John accepts the order
+        capture_method: 'manual',
         ...(applicationFeeAmount !== undefined
           ? { application_fee_amount: applicationFeeAmount }
           : {}),

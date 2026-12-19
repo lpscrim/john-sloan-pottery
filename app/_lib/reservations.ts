@@ -12,6 +12,16 @@ const AUTHENTICATING_EXTRA_MINUTES = 30;
 
 const CANCELLABLE = ['requires_payment_method', 'requires_confirmation', 'requires_action'];
 
+/** A paid-for order waiting for John to accept (card approved, not yet charged). */
+export const AWAITING_ACCEPT = 'requires_capture';
+
+/** Card approvals last about 7 days; used when Stripe doesn't give an exact deadline. */
+const APPROVAL_DAYS = 7;
+/** Requests not accepted by this long before the deadline are declined automatically. */
+const AUTO_DECLINE_HOURS = 12;
+/** John is reminded once when this long is left. */
+const REMINDER_HOURS = 48;
+
 export function connectOptions(): Stripe.RequestOptions | undefined {
   const stripeAccount = process.env.STRIPE_CONNECT_CLIENT_ACCOUNT_ID?.trim();
   return stripeAccount ? { stripeAccount } : undefined;
@@ -24,8 +34,11 @@ export function connectOptions(): Stripe.RequestOptions | undefined {
  * Stripe only lets a PaymentIntent be cancelled once, so if two callers race,
  * only the one whose cancel succeeds restores the stock.
  */
-export async function releaseReservation(pi: Stripe.PaymentIntent): Promise<boolean> {
-  if (!CANCELLABLE.includes(pi.status)) return false;
+export async function releaseReservation(
+  pi: Stripe.PaymentIntent,
+  statuses: string[] = CANCELLABLE,
+): Promise<boolean> {
+  if (!statuses.includes(pi.status)) return false;
 
   const stripe = getStripe();
   const opts = connectOptions();
@@ -38,7 +51,7 @@ export async function releaseReservation(pi: Stripe.PaymentIntent): Promise<bool
     cancelled = await stripe.paymentIntents.cancel(pi.id, {}, opts);
   } catch (err) {
     const latest = await stripe.paymentIntents.retrieve(pi.id, {}, opts);
-    if (!CANCELLABLE.includes(latest.status)) return false;
+    if (!statuses.includes(latest.status)) return false;
     // Still open: clear the flag so a later cancellation restores the stock.
     await stripe.paymentIntents.update(pi.id, { metadata: { stock_restored: '' } }, opts);
     throw err;
@@ -89,7 +102,7 @@ export async function releaseExpiredReservations(now = Date.now()) {
  * Called when pieces sell on Etsy. Any unpaid website checkout holding one of them
  * is cancelled, as the piece is gone, and its other items are put back on sale.
  * The Etsy-sold pieces are recorded on the checkout first, so they are never put back.
- * Paid orders are left alone.
+ * Orders waiting for John are flagged so he can decline them; paid orders are left alone.
  */
 export async function cancelHoldsOnEtsySoldItems(priceIds: string[], now = Date.now()) {
   const sold = new Set(priceIds.filter(Boolean));
@@ -104,7 +117,8 @@ export async function cancelHoldsOnEtsySoldItems(priceIds: string[], now = Date.
     opts,
   );
   for await (const pi of recent) {
-    if (!CANCELLABLE.includes(pi.status)) continue;
+    const awaiting = pi.status === AWAITING_ACCEPT;
+    if (!CANCELLABLE.includes(pi.status) && !awaiting) continue;
     let held: string[];
     try {
       held = stockItems(readReservedItems(pi.metadata))
@@ -121,6 +135,11 @@ export async function cancelHoldsOnEtsySoldItems(priceIds: string[], now = Date.
         { metadata: etsySoldMetadata(pi.metadata, held) },
         opts,
       );
+      // An order waiting for John is only flagged: he sees a warning and declines it
+      if (awaiting) {
+        console.log(`[RESERVATIONS] Order request ${pi.id}: ${held.join(', ')} sold on Etsy, flagged for John`);
+        continue;
+      }
       if (await releaseReservation(marked)) cancelled++;
       console.log(`[RESERVATIONS] Cancelled checkout ${pi.id}: ${held.join(', ')} sold on Etsy`);
     } catch (err) {
@@ -129,4 +148,69 @@ export async function cancelHoldsOnEtsySoldItems(priceIds: string[], now = Date.
     }
   }
   return { cancelled, failed };
+}
+
+/** When John must accept by: Stripe's deadline for card payments, else about 7 days after ordering. */
+export function acceptDeadline(pi: Stripe.PaymentIntent): number {
+  const charge = pi.latest_charge && typeof pi.latest_charge !== 'string' ? pi.latest_charge : null;
+  const captureBefore = charge?.payment_method_details?.card?.capture_before;
+  return captureBefore ?? pi.created + APPROVAL_DAYS * 24 * 60 * 60;
+}
+
+/** Takes the payment for an order John has accepted. Returns false if it is no longer waiting. */
+export async function acceptOrderRequest(paymentIntentId: string): Promise<boolean> {
+  const stripe = getStripe();
+  const opts = connectOptions();
+  const pi = await stripe.paymentIntents.retrieve(paymentIntentId, {}, opts);
+  if (pi.status !== AWAITING_ACCEPT) return false;
+  await stripe.paymentIntents.capture(pi.id, {}, opts);
+  return true;
+}
+
+/**
+ * Declines an order: the card hold is released, so the customer is never charged,
+ * and the pieces go back on sale (except any that sold on Etsy meanwhile).
+ */
+export async function declineOrderRequest(paymentIntentId: string): Promise<boolean> {
+  const pi = await getStripe().paymentIntents.retrieve(paymentIntentId, {}, connectOptions());
+  return releaseReservation(pi, [AWAITING_ACCEPT]);
+}
+
+/**
+ * Reminds John about order requests close to their deadline, and declines ones
+ * about to run out so the pieces go back on sale before Stripe drops the hold.
+ */
+export async function handleOrderRequestDeadlines(
+  remind: (pi: Stripe.PaymentIntent, deadline: number) => Promise<void>,
+  now = Date.now(),
+) {
+  const stripe = getStripe();
+  const opts = connectOptions();
+  const nowSeconds = Math.floor(now / 1000);
+  let reminded = 0;
+  let declined = 0;
+  let failed = 0;
+
+  const recent = stripe.paymentIntents.list(
+    { limit: 100, created: { gte: nowSeconds - (APPROVAL_DAYS + 3) * 24 * 60 * 60 }, expand: ['data.latest_charge'] },
+    opts,
+  );
+  for await (const pi of recent) {
+    if (pi.status !== AWAITING_ACCEPT) continue;
+    const deadline = acceptDeadline(pi);
+    try {
+      if (deadline - nowSeconds <= AUTO_DECLINE_HOURS * 60 * 60) {
+        await stripe.paymentIntents.update(pi.id, { metadata: { auto_declined: 'true' } }, opts);
+        if (await releaseReservation(pi, [AWAITING_ACCEPT])) declined++;
+      } else if (deadline - nowSeconds <= REMINDER_HOURS * 60 * 60 && pi.metadata?.reminder_sent !== 'true') {
+        await remind(pi, deadline);
+        await stripe.paymentIntents.update(pi.id, { metadata: { reminder_sent: 'true' } }, opts);
+        reminded++;
+      }
+    } catch (err) {
+      failed++;
+      console.error(`[ORDER REQUESTS] Failed to handle ${pi.id}:`, err);
+    }
+  }
+  return { reminded, declined, failed };
 }
