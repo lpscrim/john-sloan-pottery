@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { Resend } from 'resend';
+import { rateLimitResponse } from '@/app/_lib/rateLimit';
 
 function escapeHtml(str: string): string {
   return str
@@ -11,6 +12,10 @@ function escapeHtml(str: string): string {
 }
 
 export async function POST(req: NextRequest) {
+  // Public form: cap submissions per visitor to slow down spam.
+  const limited = rateLimitResponse(req, 'contact', 5, 10 * 60 * 1000);
+  if (limited) return limited;
+
   let name: string, email: string, message: string;
   try {
     const body = await req.json();

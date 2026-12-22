@@ -6,6 +6,7 @@ import { RESERVATION_MINUTES } from '@/app/_lib/reservations';
 import { combineRepeats, reservedItemsMetadata } from '@/app/_lib/reservedItems';
 import type Stripe from 'stripe';
 import type { CustomMugDetails } from '@/app/_components/Cart/CartContext';
+import { rateLimitResponse } from '@/app/_lib/rateLimit';
 
 interface CartLineItem {
   priceId: string;
@@ -14,6 +15,10 @@ interface CartLineItem {
 }
 
 export async function POST(req: NextRequest) {
+  // Each checkout reserves stock for 30 minutes, so cap how often one visitor can do it.
+  const limited = rateLimitResponse(req, 'checkout', 10, 10 * 60 * 1000);
+  if (limited) return limited;
+
   const supabase = createServerSupabase();
   let activeReservations: { stripe_price_id: string; qty: number }[] = [];
 
