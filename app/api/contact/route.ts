@@ -46,13 +46,19 @@ export async function POST(req: NextRequest) {
   const recipients = notifyEmail.split(',').map((e) => e.trim()).filter(Boolean);
 
   try {
-    await resend.emails.send({
+    // Resend reports most failures in result.error rather than throwing.
+    const { error } = await resend.emails.send({
       from: fromEmail,
       to: recipients,
       replyTo: email,
       subject: `New enquiry from ${name}`,
       text: `Name: ${name}\nEmail: ${email}\n\n${message}`,
-      html: `<p><strong>Name:</strong> ${escapeHtml(name)}</p><p><strong>Email:</strong> <a href="mailto:${escapeHtml(email)}">${escapeHtml(email)}</a></p><hr/><p>${escapeHtml(message).replace(/\n/g, '<br/>')}</p>`,    });
+      html: `<p><strong>Name:</strong> ${escapeHtml(name)}</p><p><strong>Email:</strong> <a href="mailto:${escapeHtml(email)}">${escapeHtml(email)}</a></p><hr/><p>${escapeHtml(message).replace(/\n/g, '<br/>')}</p>`,
+    });
+    if (error) {
+      console.error('[CONTACT] Resend error:', error.name, error.message);
+      return NextResponse.json({ error: 'Failed to send message' }, { status: 502 });
+    }
     return NextResponse.json({ success: true });
   } catch (err) {
     console.error('[CONTACT] Resend error:', err);
