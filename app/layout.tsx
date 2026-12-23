@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import { preload } from "react-dom";
+import { Analytics } from "@vercel/analytics/next";
 
 import "./globals.css";
 import { Header } from "./_components/Sections/Header";
@@ -92,6 +93,7 @@ export default function RootLayout({
           {children}
           <Footer />
         </CartShell>
+        <Analytics />
       </body>
     </html>
   );
