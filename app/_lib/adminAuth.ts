@@ -1,5 +1,6 @@
 import { cookies } from 'next/headers';
 import { createServerSupabase } from './supabase';
+import { TRUSTED_COOKIE, isTrusted } from './adminOtp';
 
 function getAllowlist() {
   const raw = process.env.ADMIN_EMAIL_ALLOWLIST ?? '';
@@ -20,6 +21,10 @@ function isAllowedEmail(email: string | null | undefined) {
   return allowlist.includes(email.toLowerCase());
 }
 
+/**
+ * The signed-in admin, or null. The access token alone only proves the password, and
+ * anyone can set that cookie by hand, so the signed 2FA cookie is required as well.
+ */
 export async function getAdminUser() {
   const cookieStore = await cookies();
   const token = cookieStore.get('admin_access_token')?.value;
@@ -28,7 +33,8 @@ export async function getAdminUser() {
   const supabase = createServerSupabase();
   const { data, error } = await supabase.auth.getUser(token);
   if (error || !data?.user) return null;
-  if (!isAllowedEmail(data.user.email)) return null;
+  if (!data.user.email || !isAllowedEmail(data.user.email)) return null;
+  if (!isTrusted(cookieStore.get(TRUSTED_COOKIE)?.value, data.user.email)) return null;
   return data.user;
 }
 
