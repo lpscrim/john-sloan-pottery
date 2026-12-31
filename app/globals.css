@@ -219,6 +219,16 @@
   }
 }
 
+/* Admin only: a darker grey than the public site, so small text and hints are easier to read. */
+.admin-area {
+  --muted-foreground: #555562;
+  --destructive: #b0122e;
+}
+.admin-area ::placeholder {
+  color: var(--muted-foreground);
+  opacity: 1;
+}
+
 html {
   font-size: var(--font-size);
   scroll-behavior: smooth;

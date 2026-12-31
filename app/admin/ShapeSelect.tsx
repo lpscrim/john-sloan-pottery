@@ -66,8 +66,8 @@ export function ShapeSelect({ shapes, defaultSlug, defaultLabel }: Props) {
       {mode === 'preset' && preset && (
         <p className="text-sm text-muted-foreground px-1">
           {preset.name}
-          {preset.description && <span className="opacity-60"> — {preset.description}</span>}
-          <span className="ml-2 text-xs opacity-50">(sold-out buy button redirects to Build a Mug)</span>
+          {preset.description && <span className="opacity-75"> — {preset.description}</span>}
+          <span className="ml-2 text-xs opacity-75">(sold-out buy button redirects to Build a Mug)</span>
         </p>
       )}
 

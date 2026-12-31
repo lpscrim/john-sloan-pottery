@@ -88,15 +88,15 @@ function GlazesSection({ glazes }: { glazes: Glaze[] }) {
       >
         <div className="grid grid-cols-3 gap-3">
           <div>
-            <label className="block text-base text-muted-foreground mb-1">Name <span className="text-muted-foreground/60">(shown to customer)</span></label>
+            <label className="block text-base text-muted-foreground mb-1">Name <span className="text-muted-foreground">(shown to customer)</span></label>
             <input name="name" required placeholder="e.g. r1" className={inputCls()} />
           </div>
           <div>
-            <label className="block text-base text-muted-foreground mb-1">Description <span className="text-muted-foreground/60">(sent to you on order)</span></label>
+            <label className="block text-base text-muted-foreground mb-1">Description <span className="text-muted-foreground">(sent to you on order)</span></label>
             <input name="note" placeholder="e.g. Rutile reduction" className={inputCls()} />
           </div>
           <div>
-            <label className="block text-base text-muted-foreground mb-1">Colour <span className="text-muted-foreground/60">(filter circle)</span></label>
+            <label className="block text-base text-muted-foreground mb-1">Colour <span className="text-muted-foreground">(filter circle)</span></label>
             <ColourPicker name="colour" value={newColour} onChange={setNewColour} />
           </div>
         </div>
@@ -273,7 +273,7 @@ function GlazeTileUpload({ glazes }: { glazes: Glaze[] }) {
         <SaveButton pending={pending} label="Upload" />
       </form>
       {state.error && <p className="text-base text-destructive">{state.error}</p>}
-      {'success' in state && state.success && <p className="text-base text-green-700">{state.success as string}</p>}
+      {'success' in state && state.success && <p className="text-base text-green-800">{state.success as string}</p>}
     </section>
   );
 }

@@ -50,7 +50,7 @@ export function RequestButtons({ paymentIntentId, total, soldOnEtsy }: Props) {
       >
         Decline
       </button>
-      {error && <span role="alert" className="text-base text-red-500">{error}</span>}
+      {error && <span role="alert" className="text-base text-red-700">{error}</span>}
     </div>
   );
 }

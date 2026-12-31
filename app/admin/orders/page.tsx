@@ -301,7 +301,7 @@ function OrderCard({ order }: { order: Order }) {
             </p>
           )}
           {order.soldOnEtsy && (
-            <p role="alert" className="text-base text-red-600">
+            <p role="alert" className="text-base text-red-700">
               A piece in this order has sold on Etsy. Decline it, and let the customer know if you like.
             </p>
           )}

@@ -26,7 +26,7 @@ function SaveButton({ pending, label = 'Save' }: { pending: boolean; label?: str
 
 function StatusMsg({ ok, msg }: { ok?: boolean; msg: string }) {
   if (!msg) return null;
-  return <p className={`text-base mt-2 ${ok ? 'text-green-700' : 'text-destructive'}`}>{msg}</p>;
+  return <p className={`text-base mt-2 ${ok ? 'text-green-800' : 'text-destructive'}`}>{msg}</p>;
 }
 
 export default function HomeFeaturedClient({

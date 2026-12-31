@@ -402,7 +402,7 @@ export default function EditProductClient({
             )}
 
             {(updateState.success && savedAt) || deleteState.success ? (
-              <div className="rounded-md border border-green-400 bg-green-50 px-4 py-3 text-green-700 text-base">
+              <div className="rounded-md border border-green-400 bg-green-50 px-4 py-3 text-green-800 text-base">
                 {updateState.success
                   ? "Product updated successfully."
                   : "Product removed successfully."}
@@ -427,7 +427,7 @@ export default function EditProductClient({
           <button
             type="submit"
             disabled={isDeleting}
-            className="w-full rounded-md border border-red-400 px-4 py-2.5 text-base font-medium text-red-500 transition-opacity hover:opacity-80 disabled:opacity-50"
+            className="w-full rounded-md border border-red-400 px-4 py-2.5 text-base font-medium text-red-700 transition-opacity hover:opacity-80 disabled:opacity-50"
           >
             {isDeleting ? "Removing…" : "Remove Product"}
           </button>
