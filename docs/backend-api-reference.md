@@ -57,7 +57,7 @@ POST /api/payment-intent
 charge.succeeded        payment_intent.canceled
     │                           │
     ▼                           ▼
-notifyClientFromCharge()  Supabase RPC: restore_stock
+notifyClientFromCharge()  Supabase RPC: restore_stock_once
 syncEtsyStockAfterSale()
 (Resend email + Make.com)
 ```
@@ -269,10 +269,11 @@ Decrements `stock_level` for each item in the array. Called at PaymentIntent cre
 
 #### `restore_stock(items)`
 
-Increments `stock_level` back. Called in one place only:
-1. `payment_intent.canceled` webhook — fired for all cancellations (user clicking Back, session timeout, etc.)
+Increments `stock_level` back. Called when checkout fails after stock was reserved.
 
-> **Note:** The cancel endpoint (`POST /api/payment-intent/cancel`) does **not** call `restore_stock` directly. It only cancels the PaymentIntent in Stripe, which triggers the webhook. Calling restore in both places would double-restore stock.
+#### `restore_stock_once(p_payment_intent_id, p_items)`
+
+Puts a cancelled checkout's stock back, once per PaymentIntent. Called by both `releaseReservation` and the `payment_intent.canceled` webhook; whichever runs first restores the stock. Created by `docs/migrations/add-stock-restores.sql`.
 
 ---
 
@@ -355,7 +356,7 @@ The `/checkout` page uses Stripe Elements (`PaymentElement` + `AddressElement`).
 2. Retrieves PI from Stripe, checks `cancel_token` matches (prevents spoofed cancellations).
 3. Checks PI is in a cancellable status.
 4. Calls `stripe.paymentIntents.cancel()`.
-5. **Immediately** calls `restore_stock` for the reserved items (the webhook does this too as a safety net).
+5. **Immediately** calls `restore_stock_once` for the reserved items (the webhook does this too as a safety net).
 
 ---
 
@@ -432,7 +433,7 @@ Fired when the card is approved (`charge.captured` is false for an order request
 Fired when a PI is cancelled (either by the cancel route or by Stripe's automatic timeout). The route:
 
 - Parses `reserved_items` from PI metadata.
-- Calls `supabase.rpc('restore_stock', { items: reserved })` to return items to stock.
+- Calls `restore_stock_once`. If it fails, the webhook returns 500 so Stripe retries.
 
 ---
 

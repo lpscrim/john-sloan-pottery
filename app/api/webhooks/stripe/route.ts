@@ -1,13 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getStripe } from '@/app/_lib/stripe';
 import { createServerSupabase } from '@/app/_lib/supabase';
-import { readReservedItems, stockItems, stockItemsToRestore, type ReservedItem } from '@/app/_lib/reservedItems';
+import { readReservedItems, stockItems, type ReservedItem } from '@/app/_lib/reservedItems';
 import { makeWebhookHeaders } from '@/app/_lib/makeWebhook';
-import { revalidatePath } from 'next/cache';
 import type Stripe from 'stripe';
 import { Resend } from 'resend';
 import { escapeHtml } from '@/app/_lib/escapeHtml';
-import { acceptDeadline } from '@/app/_lib/reservations';
+import { acceptDeadline, restoreReservedStock } from '@/app/_lib/reservations';
 import { adminOrdersUrl, formatDeadline } from '@/app/_lib/orderRequests';
 import { fromAddress, sendCustomerEmail } from '@/app/_lib/customerEmails';
 
@@ -58,19 +57,14 @@ export async function POST(req: NextRequest) {
 
   if (event.type === 'payment_intent.canceled') {
     const pi = event.data.object as Stripe.PaymentIntent;
-    // releaseReservation sets this flag when it has already put the stock back
+    // Checkouts cancelled by older versions of the site carry this flag and are already restored
     if (pi.metadata?.stock_restored !== 'true') {
       try {
-        // Pieces that sold on Etsy while held stay sold out
-        const items = stockItemsToRestore(pi.metadata);
-        if (items.length > 0) {
-          const { error } = await createServerSupabase().rpc('restore_stock', { items });
-          if (error) throw new Error(error.message);
-          revalidatePath('/shop');
-          revalidatePath('/');
-        }
+        await restoreReservedStock(pi);
       } catch (err) {
         console.error('Failed to restore stock on PI cancellation:', err);
+        // Stripe retries the event, and the stock is still only restored once
+        return NextResponse.json({ error: 'Stock restore failed' }, { status: 500 });
       }
     }
   }
