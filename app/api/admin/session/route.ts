@@ -3,19 +3,13 @@ import { Resend } from 'resend';
 import { createServerSupabase } from '@/app/_lib/supabase';
 import { rateLimitResponse } from '@/app/_lib/rateLimit';
 import {
-  OTP_COOKIE,
   TRUSTED_COOKIE,
-  CODE_TTL_MS,
   TRUSTED_TTL_MS,
-  MAX_ATTEMPTS,
-  sign,
-  verify,
+  signTrusted,
   generateCode,
   hashCode,
-  codesMatch,
   isTrusted,
   cookieOptions,
-  type OtpState,
 } from '@/app/_lib/adminOtp';
 
 export const runtime = 'nodejs';
@@ -126,14 +120,26 @@ export async function POST(request: NextRequest) {
     if (limited) return limited as unknown as NextResponse;
 
     const code = generateCode();
+    const { data: issued, error } = await createServerSupabase().rpc('issue_admin_otp', {
+      p_email: email,
+      p_code_hash: hashCode(email, code),
+    });
+    if (error) {
+      console.error('[admin 2FA] Could not store the code:', error.message);
+      return NextResponse.json({ error: 'Could not send the code. Try again shortly.' }, { status: 500 });
+    }
+    if (issued !== true) {
+      return NextResponse.json(
+        { error: 'Too many codes requested. Try again in an hour.' },
+        { status: 429 },
+      );
+    }
+
     const sent = await sendCode(email, code);
     if (!sent) {
       return NextResponse.json({ error: 'Could not send the code. Try again shortly.' }, { status: 502 });
     }
-    const state: OtpState = { email, hash: hashCode(email, code), exp: Date.now() + CODE_TTL_MS, attempts: 0 };
-    const res = NextResponse.json({ requested: true, email: maskEmail(email) });
-    res.cookies.set(OTP_COOKIE, sign(state), cookieOptions(CODE_TTL_MS));
-    return res;
+    return NextResponse.json({ requested: true, email: maskEmail(email) });
   }
 
   // ── verify: check the code, then grant the session + trust this browser ─────
@@ -142,32 +148,28 @@ export async function POST(request: NextRequest) {
     if (!/^\d{6}$/.test(code)) {
       return NextResponse.json({ error: 'Enter the 6-digit code.' }, { status: 400 });
     }
-    const state = verify<OtpState>(request.cookies.get(OTP_COOKIE)?.value);
-    if (!state || state.exp < Date.now() || state.email.toLowerCase() !== email.toLowerCase()) {
-      const res = NextResponse.json({ error: 'Your code has expired. Request a new one.' }, { status: 400 });
-      res.cookies.set(OTP_COOKIE, '', { ...cookieOptions(CODE_TTL_MS), maxAge: 0 });
-      return res;
+
+    // 100 = correct, -1 = no usable code, otherwise the tries left (see add-admin-otp.sql)
+    const { data: outcome, error } = await createServerSupabase().rpc('check_admin_otp', {
+      p_email: email,
+      p_code_hash: hashCode(email, code),
+    });
+    if (error) {
+      console.error('[admin 2FA] Could not check the code:', error.message);
+      return NextResponse.json({ error: 'Could not check the code. Try again shortly.' }, { status: 500 });
     }
-    if (state.attempts >= MAX_ATTEMPTS) {
-      const res = NextResponse.json({ error: 'Too many tries. Request a new code.' }, { status: 429 });
-      res.cookies.set(OTP_COOKIE, '', { ...cookieOptions(CODE_TTL_MS), maxAge: 0 });
-      return res;
+    if (outcome === -1) {
+      return NextResponse.json({ error: 'Your code has expired. Request a new one.' }, { status: 400 });
     }
-    if (!codesMatch(hashCode(email, code), state.hash)) {
-      const remaining = MAX_ATTEMPTS - state.attempts - 1;
-      const res = NextResponse.json(
-        { error: remaining > 0 ? `Incorrect code. ${remaining} tries left.` : 'Incorrect code.' },
-        { status: 401 },
-      );
-      const next: OtpState = { ...state, attempts: state.attempts + 1 };
-      // Keep the cookie's lifetime tied to the original expiry, not a fresh 10 min.
-      res.cookies.set(OTP_COOKIE, sign(next), cookieOptions(Math.max(state.exp - Date.now(), 1000)));
-      return res;
+    if (outcome === 0) {
+      return NextResponse.json({ error: 'Too many tries. Request a new code.' }, { status: 429 });
+    }
+    if (outcome !== 100) {
+      return NextResponse.json({ error: `Incorrect code. Tries left: ${outcome}.` }, { status: 401 });
     }
 
     const res = NextResponse.json({ ok: true });
-    res.cookies.set(OTP_COOKIE, '', { ...cookieOptions(CODE_TTL_MS), maxAge: 0 });
-    res.cookies.set(TRUSTED_COOKIE, sign({ email, exp: Date.now() + TRUSTED_TTL_MS }), cookieOptions(TRUSTED_TTL_MS));
+    res.cookies.set(TRUSTED_COOKIE, signTrusted({ email, exp: Date.now() + TRUSTED_TTL_MS }), cookieOptions(TRUSTED_TTL_MS));
     res.cookies.set('admin_access_token', accessToken, sessionCookie());
     return res;
   }
@@ -179,7 +181,6 @@ export async function DELETE() {
   const res = NextResponse.json({ ok: true });
   const kill = { ...sessionCookie(), maxAge: 0 };
   res.cookies.set('admin_access_token', '', kill);
-  res.cookies.set(OTP_COOKIE, '', kill);
   // Deliberately keep TRUSTED_COOKIE so signing out doesn't force a code next time
   // on the same browser (it still expires on its own after 7 days).
   return res;

@@ -281,6 +281,7 @@ Set all of the following in Vercel → Project → Settings → Environment Vari
 - **Session metadata limit** — Stripe caps metadata values at 500 characters. The `reserved_items` JSON includes image URLs which can be long. Monitor if issues arise with large carts.
 - **Fee calculation** — platform fee is 6.5% of the order total. See `app/api/payment-intent/route.ts`.
 - **Categories visibility** — can be toggled on/off in `/admin/settings` without code changes.
+- **Admin sign-in codes** — run `docs/migrations/add-admin-otp.sql` on every new project, before deploying. Without it, admins can't get past the emailed-code step.
 - **Supabase RLS** — not enabled; the service-role key is used exclusively server-side. Do not expose `SUPABASE_SERVICE_ROLE_KEY` to the browser.
 - **Etsy cron — Pro plan required** — Vercel Cron (configured in `vercel.json`) only runs on Pro plans. On the free plan the cron entry is silently ignored; trigger the poll endpoint manually if needed.
 - **Etsy sync is non-fatal** — if the Etsy API is unreachable, product saves and sales still complete normally; the sync failure is logged to the Vercel function logs.
