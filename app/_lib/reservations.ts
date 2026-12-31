@@ -28,11 +28,28 @@ export function connectOptions(): Stripe.RequestOptions | undefined {
 }
 
 /**
+ * Puts a cancelled PaymentIntent's stock back, except pieces that sold on Etsy meanwhile.
+ * Safe to call more than once: the database records each PaymentIntent, so only the first
+ * call changes the stock.
+ */
+export async function restoreReservedStock(pi: Stripe.PaymentIntent): Promise<void> {
+  const items = stockItemsToRestore(pi.metadata);
+  if (items.length === 0) return;
+
+  const { error } = await createServerSupabase().rpc('restore_stock_once', {
+    p_payment_intent_id: pi.id,
+    p_items: items,
+  });
+  if (error) throw new Error(`Failed to restore stock for ${pi.id}: ${error.message}`);
+  revalidatePath('/shop');
+  revalidatePath('/');
+}
+
+/**
  * Cancels an unpaid PaymentIntent and puts its stock back.
  * Returns false if it can no longer be cancelled (paid, processing or already cancelled).
  *
- * Stripe only lets a PaymentIntent be cancelled once, so if two callers race,
- * only the one whose cancel succeeds restores the stock.
+ * The payment_intent.canceled webhook also restores the stock, which covers a failure here.
  */
 export async function releaseReservation(
   pi: Stripe.PaymentIntent,
@@ -43,29 +60,18 @@ export async function releaseReservation(
   const stripe = getStripe();
   const opts = connectOptions();
 
-  // Flag first, so the payment_intent.canceled webhook skips its own restore.
-  await stripe.paymentIntents.update(pi.id, { metadata: { stock_restored: 'true' } }, opts);
-
   let cancelled: Stripe.PaymentIntent;
   try {
     cancelled = await stripe.paymentIntents.cancel(pi.id, {}, opts);
   } catch (err) {
     const latest = await stripe.paymentIntents.retrieve(pi.id, {}, opts);
     if (!statuses.includes(latest.status)) return false;
-    // Still open: clear the flag so a later cancellation restores the stock.
-    await stripe.paymentIntents.update(pi.id, { metadata: { stock_restored: '' } }, opts);
     throw err;
   }
 
   // Read the items from Stripe's reply, which has the latest metadata, so a piece
   // marked as sold on Etsy a moment ago is not put back on sale
-  const reserved = stockItemsToRestore(cancelled.metadata);
-  if (reserved.length > 0) {
-    const { error } = await createServerSupabase().rpc('restore_stock', { items: reserved });
-    if (error) throw new Error(`Failed to restore stock for ${pi.id}: ${error.message}`);
-    revalidatePath('/shop');
-    revalidatePath('/');
-  }
+  await restoreReservedStock(cancelled);
   return true;
 }
 

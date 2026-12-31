@@ -32,7 +32,7 @@ POST /api/payment-intent
 charge.succeeded        payment_intent.canceled
     │                           │
     ▼                           ▼
-notifyClientFromCharge()  Supabase RPC: restore_stock
+notifyClientFromCharge()  Supabase RPC: restore_stock_once
 (Resend email)
 ```
 
@@ -133,7 +133,7 @@ Bucket: `about-images`
 Atomically decrements `stock_level` for each item. Returns an array of `{ stripe_price_id, title, reserved }` where `reserved: false` means out of stock.
 
 #### `restore_stock(items)`
-Increments `stock_level` back. Called on PI cancellation.
+Increments `stock_level` back. Called when checkout fails after stock was reserved. Cancellations use `restore_stock_once`, which only restores each PaymentIntent once.
 
 ---
 
@@ -251,7 +251,7 @@ Verifies Stripe's signature. Supports both a standard webhook secret (`STRIPE_WE
 ### `payment_intent.canceled`
 
 - Parses `reserved_items` from PI metadata
-- Calls `restore_stock` RPC to return items to stock
+- Calls `restore_stock_once` to return the items, once per PaymentIntent. If it fails, the webhook returns 500 so Stripe retries
 
 ---
 
@@ -355,7 +355,7 @@ POST /api/payment-intent
 charge.succeeded         payment_intent.canceled
   │                           │
   ▼                           ▼
-notifyClient() +         Supabase RPC: restore_stock
+notifyClient() +         Supabase RPC: restore_stock_once
 syncEtsyStockAfterSale()
 ```
 
@@ -418,7 +418,7 @@ Atomically decrements `stock_level` for each item. Returns an array of `{ stripe
 
 #### `restore_stock(items)`
 Increments `stock_level` back. Called on:
-- Session expiry (webhook)
+- Cancellations use `restore_stock_once` instead, which only restores each PaymentIntent once
 - Partial cart failure (if some items fail reservation, successful ones are rolled back)
 
 ---
@@ -524,7 +524,7 @@ Verifies Stripe's signature using `STRIPE_WEBHOOK_SECRET` before processing any 
 
 ### `payment_intent.canceled`
 - Parses `reserved_items` from session metadata
-- Calls `restore_stock` RPC to return items to available stock
+- Calls `restore_stock_once` to return the items, once per PaymentIntent. If it fails, the webhook returns 500 so Stripe retries
 
 ---
 
