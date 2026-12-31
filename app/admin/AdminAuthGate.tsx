@@ -120,7 +120,7 @@ function ChangePasswordForm({ supabase }: { supabase: ReturnType<typeof createBr
         Cancel
       </button>
       {msg && (
-        <span className={`text-base ${msg.ok ? "text-green-700" : "text-red-600"}`}>
+        <span className={`text-base ${msg.ok ? "text-green-800" : "text-red-700"}`}>
           {msg.text}
         </span>
       )}

@@ -45,7 +45,7 @@ export function DispatchButton({ sessionId, dispatched, dispatchedAt }: Props) {
           })}
         </span>
       )}
-      {error && <span className="text-base text-red-500">{error}</span>}
+      {error && <span className="text-base text-red-700">{error}</span>}
     </div>
   );
 }

@@ -272,7 +272,7 @@ export default function AddProductPage() {
             )}
 
             {state.success && (
-              <div className="rounded-md border border-green-400 bg-green-50 px-4 py-3 text-green-700 text-base">
+              <div className="rounded-md border border-green-400 bg-green-50 px-4 py-3 text-green-800 text-base">
                 Product created successfully!
               </div>
             )}

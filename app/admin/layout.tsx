@@ -16,7 +16,7 @@ export default async function AdminLayout({
   const isAdmin = Boolean(await getAdminUser());
 
   return (
-  <div className="min-h-[82svh]">
+  <div className="admin-area min-h-[82svh]">
     <AdminAuthGate serverAuthed={isAdmin}>{isAdmin ? children : null}</AdminAuthGate>
     <AdminBackButton />
   </div>

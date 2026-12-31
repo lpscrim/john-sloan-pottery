@@ -45,8 +45,8 @@ export function CategoriesToggle({ current }: { current: boolean }) {
         </button>
         <span className="text-base">{visible ? 'Visible' : 'Hidden'}</span>
       </div>
-      {error && <p className="text-base text-red-500">{error}</p>}
-      {saved && <p className="text-base text-green-600">Saved.</p>}
+      {error && <p className="text-base text-red-700">{error}</p>}
+      {saved && <p className="text-base text-green-800">Saved.</p>}
     </div>
   );
 }

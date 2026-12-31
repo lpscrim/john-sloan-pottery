@@ -40,7 +40,7 @@ export function ColourPicker({ name, value, onChange }: ColourPickerProps) {
         className={`w-7 h-7 rounded-full border-2 text-xs flex items-center justify-center transition-all shrink-0 ${
           !value
             ? 'border-foreground bg-foreground text-background'
-            : 'border-foreground/25 text-foreground/50 hover:border-foreground/50'
+            : 'border-foreground/25 text-foreground/75 hover:border-foreground/50'
         }`}
       >
         ×

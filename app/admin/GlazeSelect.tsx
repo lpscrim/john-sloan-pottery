@@ -75,7 +75,7 @@ export function GlazeSelect({ index, glazes, defaultEntry }: Props) {
               <span className="inline-block w-3.5 h-3.5 rounded-full border border-muted shrink-0" style={{ background: preset.colour }} />
             )}
             <span>{preset.name}</span>
-            {preset.note && <span className="opacity-60">— {preset.note}</span>}
+            {preset.note && <span className="opacity-75">— {preset.note}</span>}
           </p>
         </>
       )}
